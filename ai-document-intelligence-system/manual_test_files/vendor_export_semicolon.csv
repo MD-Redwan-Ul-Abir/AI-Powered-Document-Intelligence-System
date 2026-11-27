@@ -1,0 +1,3 @@
+Invoice Number;Invoice Date;Supplier Name;Customer Name;Currency;Subtotal;Tax;Total
+INV-2026-1001;2026-11-15;Acme Cloud Infrastructure Ltd.;Care Guide Operational Support;USD;1200.00;120.00;1320.00
+INV-2026-1004;2026-11-22;Zenith Fiber Internet;;BDT;5000.00;750.00;5750.00

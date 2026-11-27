@@ -1,0 +1,1 @@
+-- Initial PostgreSQL setup and pgvector extension activation (placeholder).

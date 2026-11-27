@@ -1,0 +1,1 @@
+# Docker Compose configuration for Postgres (pgvector), Redis, Backend, Worker, and Frontend.

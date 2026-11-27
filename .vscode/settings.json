@@ -1,0 +1,7 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/ai-document-intelligence-system/.venv/bin/python",
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/ai-document-intelligence-system"
+  ],
+  "python.terminal.activateEnvironment": true
+}
