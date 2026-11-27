@@ -1,4 +1,0 @@
-ai_engine
-connectors
-database
-document_pipeline
