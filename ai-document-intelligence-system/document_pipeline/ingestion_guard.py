@@ -22,6 +22,9 @@ DEFAULT_MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024  # 250 MB
 _HASH_CHUNK_SIZE_BYTES = 65_536
 _HEADER_READ_BYTES = 32
 _TEXT_PROBE_BYTES = 4096
+_MAX_XLSX_ZIP_ENTRIES = 10_000
+_MAX_XLSX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024  # 512 MB
+_MAX_XLSX_COMPRESSION_RATIO = 100
 
 
 class DocumentFormat(StrEnum):
@@ -90,10 +93,39 @@ def _validate_path_and_size(file_path: Path, max_size_bytes: int) -> int:
 
 
 def _is_valid_xlsx_zip(file_path: Path) -> bool:
-    """Verify that a ZIP-signature file is a structurally valid XLSX archive."""
+    """Verify XLSX ZIP structure and guard against decompression bombs."""
     try:
         with zipfile.ZipFile(file_path, "r") as archive:
-            names = set(archive.namelist())
+            infos = archive.infolist()
+            if len(infos) > _MAX_XLSX_ZIP_ENTRIES:
+                raise CorruptedFileError(
+                    f"XLSX archive has too many entries ({len(infos)} > {_MAX_XLSX_ZIP_ENTRIES}).",
+                    file_path=str(file_path),
+                )
+            total_uncompressed = 0
+            total_compressed = 0
+            for info in infos:
+                if info.file_size > _MAX_XLSX_UNCOMPRESSED_BYTES:
+                    raise CorruptedFileError(
+                        "XLSX archive entry exceeds maximum uncompressed size limit.",
+                        file_path=str(file_path),
+                    )
+                total_uncompressed += info.file_size
+                total_compressed += max(0, info.compress_size)
+                if total_uncompressed > _MAX_XLSX_UNCOMPRESSED_BYTES:
+                    raise CorruptedFileError(
+                        "XLSX archive uncompressed size exceeds limit (possible zip bomb).",
+                        file_path=str(file_path),
+                    )
+            if total_uncompressed > 10 * 1024 * 1024 and (
+                total_compressed == 0
+                or (total_uncompressed / total_compressed) > _MAX_XLSX_COMPRESSION_RATIO
+            ):
+                raise CorruptedFileError(
+                    "XLSX archive compression ratio exceeds safe limits (possible zip bomb).",
+                    file_path=str(file_path),
+                )
+            names = {info.filename for info in infos}
             return "[Content_Types].xml" in names and any(name.startswith("xl/") for name in names)
     except (zipfile.BadZipFile, OSError):
         return False

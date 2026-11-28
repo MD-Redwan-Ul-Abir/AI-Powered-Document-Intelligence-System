@@ -1,0 +1,1140 @@
+{
+  "info": {
+    "_postman_id": "a7f3c8e2-9d41-4b5a-8e62-1f90c3b7a210",
+    "name": "AI-Powered Document Intelligence System API",
+    "description": "Complete Postman Collection v2.1.0 for the AI-Powered Document Intelligence System FastAPI backend.\n\nAuthentication Notes:\n- When AUTH_ENABLED=false (default local dev), endpoints accept unauthenticated requests.\n- When AUTH_ENABLED=true, collection-level Bearer JWT auth uses {{auth_token}} (HS256 signed with JWT_SECRET_KEY) or you can send an X-API-Key header.\n- Health & Metrics endpoints explicitly disable auth (noauth).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{auth_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "document_id",
+      "value": "00000000-0000-0000-0000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "extraction_id",
+      "value": "00000000-0000-0000-0000-000000000002",
+      "type": "string"
+    },
+    {
+      "key": "job_id",
+      "value": "00000000-0000-0000-0000-000000000003",
+      "type": "string"
+    },
+    {
+      "key": "record_id",
+      "value": "00000000-0000-0000-0000-000000000004",
+      "type": "string"
+    },
+    {
+      "key": "run_id",
+      "value": "00000000-0000-0000-0000-000000000005",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health & Metrics",
+      "description": "Public liveness, readiness, and operational summary endpoints (noauth).",
+      "item": [
+        {
+          "name": "Readiness Probe (Default)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/health?include_workers=false",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ],
+              "query": [
+                {
+                  "key": "include_workers",
+                  "value": "false",
+                  "description": "Set to true to also ping active Celery workers.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Checks PostgreSQL (SELECT 1), Redis (PING), and optionally active Celery workers."
+          },
+          "response": []
+        },
+        {
+          "name": "Liveness Probe",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/health/live",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health",
+                "live"
+              ]
+            },
+            "description": "Lightweight liveness probe confirming the FastAPI process is responsive."
+          },
+          "response": []
+        },
+        {
+          "name": "Readiness Probe (With Workers)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/health/ready?include_workers=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health",
+                "ready"
+              ],
+              "query": [
+                {
+                  "key": "include_workers",
+                  "value": "true",
+                  "description": "Include Celery worker ping status in readiness payload.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Full readiness probe verifying DB, Redis, and Celery worker availability."
+          },
+          "response": []
+        },
+        {
+          "name": "System Metrics Summary",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/metrics/summary",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "metrics",
+                "summary"
+              ]
+            },
+            "description": "Returns aggregated counts across documents, extractions, pending reviews, jobs, and unresolved reconciliations."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "description": "Document upload (streaming multipart), listing, detail inspection, job status polling, reprocessing, and deletion.",
+      "item": [
+        {
+          "name": "Upload Documents",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "    const items = pm.response.json();",
+                  "    if (Array.isArray(items) && items.length > 0) {",
+                  "        if (items[0].document_id) {",
+                  "            pm.collectionVariables.set('document_id', items[0].document_id);",
+                  "        }",
+                  "        if (items[0].job_id) {",
+                  "            pm.collectionVariables.set('job_id', items[0].job_id);",
+                  "        }",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "upload-batch-001",
+                "description": "Optional idempotency key cached in Redis for 3600s to prevent duplicate ingestion on retries.",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "manual_test_files/sample_invoices.pdf",
+                  "description": "Select one or more financial documents (PDF, PNG, JPG, TIFF, XLSX, XLS, CSV)."
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/upload",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                "upload"
+              ]
+            },
+            "description": "Streams uploaded files in chunks, validates magic bytes, deduplicates via SHA-256, and enqueues Celery jobs (high_priority vs heavy_pdf)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Documents",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('document_id', body.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "needs_review",
+                  "description": "Filter by status: pending, queued, processing, completed, needs_review, failed.",
+                  "disabled": true
+                },
+                {
+                  "key": "format",
+                  "value": "pdf",
+                  "description": "Filter by detected_format: pdf, jpeg, png, tiff, xlsx, xls, csv.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Page size (1..100, default 20).",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Pagination offset (>= 0, default 0).",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Returns paginated document metadata filtered by status or format (Redis-cached)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Document Detail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const doc = pm.response.json();",
+                  "    if (Array.isArray(doc.extractions) && doc.extractions.length > 0) {",
+                  "        pm.collectionVariables.set('extraction_id', doc.extractions[0].id);",
+                  "    }",
+                  "    if (Array.isArray(doc.jobs) && doc.jobs.length > 0) {",
+                  "        pm.collectionVariables.set('job_id', doc.jobs[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the ingested document."
+                }
+              ]
+            },
+            "description": "Returns full document details including extractions, line items, validation issues, and jobs."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Document Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "status"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the ingested document."
+                }
+              ]
+            },
+            "description": "Returns latest processing job status, stage, and progress percentage for the document."
+          },
+          "response": []
+        },
+        {
+          "name": "Reprocess Document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"force\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/reprocess",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "reprocess"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the document to re-enqueue for processing."
+                }
+              ]
+            },
+            "description": "Creates and dispatches a fresh background processing job for an existing document."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Document",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the document to delete (cascades child records and removes stored file)."
+                }
+              ]
+            },
+            "description": "Deletes the document record, cascades extractions/jobs/issues/audit logs, deletes stored file, and invalidates caches."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Extractions & Manual Review",
+      "description": "Inspect extracted invoices, apply optimistic-locked manual corrections, and read audit trails.",
+      "item": [
+        {
+          "name": "List Extractions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('extraction_id', body.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/extractions?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "extractions"
+              ],
+              "query": [
+                {
+                  "key": "is_valid",
+                  "value": "false",
+                  "description": "Filter by deterministic validation result (true or false).",
+                  "disabled": true
+                },
+                {
+                  "key": "needs_manual_review",
+                  "value": "true",
+                  "description": "Filter records requiring human review (true or false).",
+                  "disabled": true
+                },
+                {
+                  "key": "supplier_name",
+                  "value": "Delta",
+                  "description": "Case-insensitive partial match on supplier_name.",
+                  "disabled": true
+                },
+                {
+                  "key": "invoice_number",
+                  "value": "INV-2026-1002",
+                  "description": "Case-insensitive partial match on invoice_number.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Page size (1..100, default 20).",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Pagination offset (>= 0, default 0).",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Returns paginated extracted invoice records with validity, review, supplier, and invoice-number filters."
+          },
+          "response": []
+        },
+        {
+          "name": "List Document Extractions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/extractions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "extractions"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the parent document."
+                }
+              ]
+            },
+            "description": "Returns all extracted invoice records, line items, and validation issues for a specific document."
+          },
+          "response": []
+        },
+        {
+          "name": "Correct Extraction (Optimistic Lock)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expected_version\": 1,\n  \"invoice_number\": \"INV-2026-1002\",\n  \"invoice_date\": \"2026-11-18\",\n  \"supplier_name\": \"Delta Office Supplies Co.\",\n  \"customer_name\": \"Care Guide Operational Support\",\n  \"currency\": \"USD\",\n  \"subtotal\": \"500.00\",\n  \"tax\": \"50.00\",\n  \"total\": \"550.00\",\n  \"line_items\": [\n    {\n      \"description\": \"Ergonomic Desk Chair\",\n      \"quantity\": \"2.0000\",\n      \"unit_price\": \"250.0000\",\n      \"amount\": \"500.0000\"\n    }\n  ],\n  \"resolution_note\": \"Corrected total after verifying original invoice copy\",\n  \"reconcile_after_save\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/extractions/:extraction_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "extractions",
+                ":extraction_id"
+              ],
+              "variable": [
+                {
+                  "key": "extraction_id",
+                  "value": "{{extraction_id}}",
+                  "description": "UUID of the extraction record to correct."
+                }
+              ]
+            },
+            "description": "Applies manual corrections with optimistic locking (returns 409 VERSION_CONFLICT if expected_version is stale), re-validates Decimal math, logs AuditLog, and optionally triggers reconciliation."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Extraction Audit History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/extractions/:extraction_id/history",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "extractions",
+                ":extraction_id",
+                "history"
+              ],
+              "variable": [
+                {
+                  "key": "extraction_id",
+                  "value": "{{extraction_id}}",
+                  "description": "UUID of the extraction record."
+                }
+              ]
+            },
+            "description": "Returns chronological audit log entries tied to a specific extraction record."
+          },
+          "response": []
+        },
+        {
+          "name": "List Document Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/audit-logs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "audit-logs"
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the parent document."
+                }
+              ]
+            },
+            "description": "Returns stage-by-stage processing and manual edit audit logs for a document."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Jobs",
+      "description": "Background Celery processing job listing, status checks, and failed-job reprocessing.",
+      "item": [
+        {
+          "name": "List Processing Jobs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('job_id', body.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "completed",
+                  "description": "Filter by job status: queued, running, completed, failed, cancelled.",
+                  "disabled": true
+                },
+                {
+                  "key": "queue_name",
+                  "value": "high_priority",
+                  "description": "Filter by Celery queue: high_priority or heavy_pdf.",
+                  "disabled": true
+                },
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "Filter jobs for a specific document UUID.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Page size (1..100, default 20).",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Pagination offset (>= 0, default 0).",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Returns paginated background jobs filtered by status, queue_name, or document_id."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Job Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs/:job_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs",
+                ":job_id"
+              ],
+              "variable": [
+                {
+                  "key": "job_id",
+                  "value": "{{job_id}}",
+                  "description": "UUID of the processing job."
+                }
+              ]
+            },
+            "description": "Returns job execution status, progress_percent (0..100), current_stage, attempt_count, and error_message."
+          },
+          "response": []
+        },
+        {
+          "name": "Reprocess Job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"force\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/jobs/:job_id/reprocess",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "jobs",
+                ":job_id",
+                "reprocess"
+              ],
+              "variable": [
+                {
+                  "key": "job_id",
+                  "value": "{{job_id}}",
+                  "description": "UUID of the existing or failed processing job."
+                }
+              ]
+            },
+            "description": "Re-enqueues document processing for a failed or completed job."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Reconciliation",
+      "description": "Cross-document verification (PDF-to-PDF and PDF-to-Spreadsheet) and discrepancy resolution.",
+      "item": [
+        {
+          "name": "Run Cross-Verification",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const run = pm.response.json();",
+                  "    if (run.run_id) {",
+                  "        pm.collectionVariables.set('run_id', run.run_id);",
+                  "    }",
+                  "    if (Array.isArray(run.items) && run.items.length > 0) {",
+                  "        pm.collectionVariables.set('record_id', run.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"document_ids\": null,\n  \"include_pdf_to_pdf\": true,\n  \"include_pdf_to_spreadsheet\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/run",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                "run"
+              ]
+            },
+            "description": "Executes PDF-to-PDF and PDF-to-Spreadsheet cross-verification across completed documents (or a subset via document_ids array)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Reconciliation Results",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('record_id', body.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation"
+              ],
+              "query": [
+                {
+                  "key": "run_id",
+                  "value": "{{run_id}}",
+                  "description": "Filter by reconciliation run UUID.",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "amount_mismatch",
+                  "description": "Filter by status: matched, amount_mismatch, date_mismatch, missing_counterpart, pdf_pdf_conflict.",
+                  "disabled": true
+                },
+                {
+                  "key": "needs_manual_review",
+                  "value": "true",
+                  "description": "Filter items requiring manual review (true or false).",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Page size (1..100, default 20).",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Pagination offset (>= 0, default 0).",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Lists persisted reconciliation records filtered by run_id, status, or review flag."
+          },
+          "response": []
+        },
+        {
+          "name": "Review Reconciliation Discrepancy",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"needs_manual_review\": false,\n  \"resolution_note\": \"Verified variance against signed vendor addendum\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/:record_id/review",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                ":record_id",
+                "review"
+              ],
+              "variable": [
+                {
+                  "key": "record_id",
+                  "value": "{{record_id}}",
+                  "description": "UUID of the reconciliation record."
+                }
+              ]
+            },
+            "description": "Updates manual review status and resolution note on a reconciliation discrepancy."
+          },
+          "response": []
+        },
+        {
+          "name": "Resolve Reconciliation Discrepancy",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"needs_manual_review\": false,\n  \"resolution_note\": \"Approved variance and marked resolved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/:record_id/resolve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                ":record_id",
+                "resolve"
+              ],
+              "variable": [
+                {
+                  "key": "record_id",
+                  "value": "{{record_id}}",
+                  "description": "UUID of the reconciliation record."
+                }
+              ]
+            },
+            "description": "Alias endpoint for resolving a reconciliation discrepancy."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Hybrid Search",
+      "description": "Keyword (PostgreSQL tsvector), semantic (pgvector cosine), and blended hybrid search with filters and Redis caching.",
+      "item": [
+        {
+          "name": "Search Documents (POST JSON)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"Acme Cloud PostgreSQL\",\n  \"mode\": \"hybrid\",\n  \"supplier_name\": null,\n  \"status\": null,\n  \"needs_review\": null,\n  \"date_from\": null,\n  \"date_to\": null,\n  \"semantic_weight\": 0.5,\n  \"limit\": 20,\n  \"offset\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ]
+            },
+            "description": "Executes keyword, semantic, or hybrid search with optional supplier, status, review, and date-range filters (Redis-cached)."
+          },
+          "response": []
+        },
+        {
+          "name": "Search Documents (GET Query Params)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/search?q=Acme+Cloud&mode=hybrid&semantic_weight=0.5&limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Acme Cloud",
+                  "description": "Required search query (1..500 characters).",
+                  "disabled": false
+                },
+                {
+                  "key": "mode",
+                  "value": "hybrid",
+                  "description": "Search strategy: keyword, semantic, or hybrid.",
+                  "disabled": false
+                },
+                {
+                  "key": "supplier_name",
+                  "value": "Acme",
+                  "description": "Optional case-insensitive supplier filter.",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "completed",
+                  "description": "Optional document status filter (pending, queued, processing, completed, needs_review, failed).",
+                  "disabled": true
+                },
+                {
+                  "key": "needs_review",
+                  "value": "false",
+                  "description": "Optional manual review flag filter (true or false).",
+                  "disabled": true
+                },
+                {
+                  "key": "date_from",
+                  "value": "2026-11-01",
+                  "description": "Optional lower bound on invoice_date (YYYY-MM-DD).",
+                  "disabled": true
+                },
+                {
+                  "key": "date_to",
+                  "value": "2026-11-30",
+                  "description": "Optional upper bound on invoice_date (YYYY-MM-DD).",
+                  "disabled": true
+                },
+                {
+                  "key": "semantic_weight",
+                  "value": "0.5",
+                  "description": "Weight for semantic similarity in hybrid mode (0.0..1.0).",
+                  "disabled": false
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Page size (1..100, default 20).",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Pagination offset (>= 0, default 0).",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Executes hybrid keyword + semantic search using URL query parameters."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

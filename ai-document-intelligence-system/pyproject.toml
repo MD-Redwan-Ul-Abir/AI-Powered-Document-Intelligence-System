@@ -9,7 +9,7 @@ description = "AI-Powered Document Intelligence System for financial documents."
 requires-python = ">=3.11"
 
 [tool.setuptools.packages.find]
-include = ["document_pipeline*", "ai_engine*", "connectors*", "database*"]
+include = ["app*", "document_pipeline*", "ai_engine*", "connectors*"]
 
 [tool.ruff]
 target-version = "py311"
@@ -17,6 +17,9 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "TCH", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/api/**/*.py" = ["TC001", "TC002", "TC003"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -35,5 +38,7 @@ no_implicit_optional = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 python_files = ["test_*.py"]
 addopts = "-q --strict-markers"
+asyncio_mode = "auto"

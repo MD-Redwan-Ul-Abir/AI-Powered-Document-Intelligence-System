@@ -37,6 +37,10 @@ class ExtractionError(DocumentProcessingError):
     """Non-retryable error raised when structured extraction fails validation."""
 
 
+class TransientExtractionError(ExtractionError, TransientLLMError):
+    """Retryable ExtractionError raised after transient primary/fallback LLM exhaustion."""
+
+
 class LLMClientProtocol(Protocol):
     """Dependency-injectable interface for structured LLM extraction clients."""
 
@@ -194,7 +198,7 @@ class InvoiceExtractor:
         except (TimeoutError, ConnectionError, TransientLLMError) as primary_exc:
             fallback = self._config.fallback_model_name
             if not fallback or fallback == self._config.model_name:
-                raise ExtractionError(
+                raise TransientExtractionError(
                     f"LLM extraction failed after {self._config.max_retries} attempts: "
                     f"{primary_exc}"
                 ) from primary_exc
@@ -215,7 +219,7 @@ class InvoiceExtractor:
                     total_chunks=total_chunks,
                 )
             except (TimeoutError, ConnectionError, TransientLLMError) as fallback_exc:
-                raise ExtractionError(
+                raise TransientExtractionError(
                     f"LLM extraction failed on primary ('{self._config.model_name}') and "
                     f"fallback ('{fallback}'): {fallback_exc}"
                 ) from fallback_exc
