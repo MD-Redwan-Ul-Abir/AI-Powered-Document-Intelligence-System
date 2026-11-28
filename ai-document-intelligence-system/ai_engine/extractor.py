@@ -10,7 +10,7 @@ from tenacity import (
     Retrying,
     retry_if_exception_type,
     stop_after_attempt,
-    wait_exponential,
+    wait_random_exponential,
 )
 
 from ai_engine.prompts import EXTRACTION_SYSTEM_PROMPT, build_extraction_user_prompt
@@ -18,6 +18,15 @@ from ai_engine.schemas import ExtractedInvoice
 from document_pipeline.exceptions import DocumentProcessingError
 
 logger = logging.getLogger(__name__)
+
+_KEY_INVOICE_FIELDS: tuple[str, ...] = (
+    "invoice_number",
+    "invoice_date",
+    "supplier_name",
+    "subtotal",
+    "tax",
+    "total",
+)
 
 
 class TransientLLMError(DocumentProcessingError):
@@ -49,10 +58,14 @@ class ExtractorConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    model_name: str = "gemini-2.5-flash"
+    model_name: str = "gemini-4-hydrogen"
+    fallback_model_name: str | None = "gemini-3.5-flash-lite"
     temperature: float = 0.0
     timeout_seconds: float = 30.0
-    max_retries: int = 3
+    max_retries: int = 5
+    backoff_min_seconds: float = 1.0
+    backoff_max_seconds: float = 16.0
+    low_ocr_confidence_threshold: float = 60.0
     max_chunk_chars: int = 12_000
     chunk_overlap_chars: int = 400
 
@@ -97,6 +110,23 @@ def _coerce_invoice(raw_output: ExtractedInvoice | dict[str, Any] | str) -> Extr
     return ExtractedInvoice.model_validate(raw_output)
 
 
+def _apply_low_ocr_uncertainty(
+    invoice: ExtractedInvoice,
+    *,
+    ocr_confidence: float | None,
+    threshold: float,
+) -> ExtractedInvoice:
+    """Mark key fields in uncertain_fields when extraction came from low-confidence OCR."""
+    if ocr_confidence is None or ocr_confidence >= threshold:
+        return invoice
+
+    flagged = list(invoice.uncertain_fields)
+    for field_name in _KEY_INVOICE_FIELDS:
+        if field_name not in flagged:
+            flagged.append(field_name)
+    return invoice.model_copy(update={"uncertain_fields": flagged})
+
+
 class InvoiceExtractor:
     """Stateless, dependency-injectable invoice extraction orchestrator."""
 
@@ -109,7 +139,12 @@ class InvoiceExtractor:
         self._llm_client = llm_client
         self._config = config or ExtractorConfig()
 
-    def extract(self, document_text: str) -> list[ExtractedInvoice]:
+    def extract(
+        self,
+        document_text: str,
+        *,
+        ocr_confidence: float | None = None,
+    ) -> list[ExtractedInvoice]:
         """Chunk document text safely and extract structured invoices per segment."""
         chunks = chunk_text(
             document_text,
@@ -122,30 +157,85 @@ class InvoiceExtractor:
         results: list[ExtractedInvoice] = []
         total_chunks = len(chunks)
         for index, chunk in enumerate(chunks, start=1):
-            invoice = self._extract_chunk_with_retry(
+            invoice = self._extract_chunk_with_fallback(
                 chunk,
                 chunk_index=index,
                 total_chunks=total_chunks,
             )
-            results.append(invoice)
+            results.append(
+                _apply_low_ocr_uncertainty(
+                    invoice,
+                    ocr_confidence=ocr_confidence,
+                    threshold=self._config.low_ocr_confidence_threshold,
+                )
+            )
         return results
 
-    def _extract_chunk_with_retry(
+    def _extract_chunk_with_fallback(
         self,
         chunk: str,
         *,
         chunk_index: int,
         total_chunks: int,
     ) -> ExtractedInvoice:
-        """Execute structured extraction for one chunk with exponential backoff."""
+        """Try primary model with backoff, then optional fallback model on transient errors."""
         user_prompt = build_extraction_user_prompt(
             chunk,
             chunk_index=chunk_index,
             total_chunks=total_chunks,
         )
+        try:
+            return self._invoke_model_with_retry(
+                user_prompt,
+                model_name=self._config.model_name,
+                chunk_index=chunk_index,
+                total_chunks=total_chunks,
+            )
+        except (TimeoutError, ConnectionError, TransientLLMError) as primary_exc:
+            fallback = self._config.fallback_model_name
+            if not fallback or fallback == self._config.model_name:
+                raise ExtractionError(
+                    f"LLM extraction failed after {self._config.max_retries} attempts: "
+                    f"{primary_exc}"
+                ) from primary_exc
+
+            logger.warning(
+                "Primary model exhausted retries; switching to fallback model",
+                extra={
+                    "primary_model": self._config.model_name,
+                    "fallback_model": fallback,
+                    "chunk_index": chunk_index,
+                },
+            )
+            try:
+                return self._invoke_model_with_retry(
+                    user_prompt,
+                    model_name=fallback,
+                    chunk_index=chunk_index,
+                    total_chunks=total_chunks,
+                )
+            except (TimeoutError, ConnectionError, TransientLLMError) as fallback_exc:
+                raise ExtractionError(
+                    f"LLM extraction failed on primary ('{self._config.model_name}') and "
+                    f"fallback ('{fallback}'): {fallback_exc}"
+                ) from fallback_exc
+
+    def _invoke_model_with_retry(
+        self,
+        user_prompt: str,
+        *,
+        model_name: str,
+        chunk_index: int,
+        total_chunks: int,
+    ) -> ExtractedInvoice:
+        """Invoke a specific model with exponential backoff and jitter."""
         retrying = Retrying(
             retry=retry_if_exception_type((TimeoutError, ConnectionError, TransientLLMError)),
-            wait=wait_exponential(multiplier=1, min=1, max=10),
+            wait=wait_random_exponential(
+                multiplier=1,
+                min=self._config.backoff_min_seconds,
+                max=self._config.backoff_max_seconds,
+            ),
             stop=stop_after_attempt(self._config.max_retries),
             reraise=True,
         )
@@ -157,22 +247,23 @@ class InvoiceExtractor:
                         system_prompt=EXTRACTION_SYSTEM_PROMPT,
                         user_prompt=user_prompt,
                         response_schema=ExtractedInvoice,
-                        model_name=self._config.model_name,
+                        model_name=model_name,
                         temperature=self._config.temperature,
                         timeout_seconds=self._config.timeout_seconds,
                     )
-                    return _coerce_invoice(raw_output)
+                    invoice = _coerce_invoice(raw_output)
+                    logger.info(
+                        "LLM extraction succeeded",
+                        extra={
+                            "model_name": model_name,
+                            "chunk_index": chunk_index,
+                            "total_chunks": total_chunks,
+                        },
+                    )
+                    return invoice
         except ValidationError as exc:
             raise ExtractionError(
                 f"LLM output failed ExtractedInvoice schema validation: {exc}"
-            ) from exc
-        except (TimeoutError, ConnectionError, TransientLLMError) as exc:
-            logger.error(
-                "Transient LLM failure exhausted retries",
-                extra={"chunk_index": chunk_index, "total_chunks": total_chunks},
-            )
-            raise ExtractionError(
-                f"LLM extraction failed after {self._config.max_retries} attempts: {exc}"
             ) from exc
 
         raise ExtractionError("Unexpected termination of retry loop.")
