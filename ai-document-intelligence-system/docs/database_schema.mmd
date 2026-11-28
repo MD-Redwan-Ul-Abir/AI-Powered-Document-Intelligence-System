@@ -1,1 +1,223 @@
-%% Database Entity-Relationship Mermaid diagram (placeholder).
+erDiagram
+    users ||--o{ user_sessions : "owns sessions"
+    users ||--o{ password_reset_tokens : "requests reset"
+    users ||--o{ users : "manages subordinates (manager_id)"
+    users ||--o{ security_audit_logs : "actor or target"
+
+    documents ||--o{ processing_jobs : "tracked by"
+    documents ||--o{ extraction_records : "produces"
+    documents ||--o{ validation_issue_records : "flags"
+    documents ||--o{ reconciliation_records : "source_document_id"
+    documents ||--o{ reconciliation_records : "target_document_id"
+    documents ||--o{ audit_logs : "immutable RESTRICT audit"
+
+    extraction_records ||--o{ line_item_records : "contains"
+    extraction_records ||--o{ validation_issue_records : "triggers"
+    extraction_records ||--o{ audit_logs : "records edits"
+
+    reconciliation_runs ||--o{ reconciliation_records : "groups via run_id"
+
+    documents {
+        uuid id PK
+        uuid owner_id
+        uuid tenant_id
+        varchar filename
+        varchar original_filename
+        varchar mime_type
+        varchar detected_format
+        int file_size_bytes
+        varchar sha256_hash "Scoped active unique index"
+        varchar storage_key
+        varchar status "pending|queued|processing|completed|needs_review|failed"
+        int page_count
+        float ocr_confidence
+        text raw_text "GIN pg_trgm index"
+        tsvector search_vector "GIN FTS index"
+        vector_768 embedding "HNSW vector_cosine_ops"
+        int version
+        text error_message
+        timestamptz deleted_at "Soft delete"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    processing_jobs {
+        uuid id PK
+        uuid document_id FK
+        uuid owner_id
+        uuid tenant_id
+        varchar celery_task_id
+        varchar queue_name "high_priority|heavy_pdf"
+        varchar status "queued|running|completed|failed|cancelled"
+        int progress_percent
+        varchar current_stage
+        int attempt_count
+        text error_message
+        timestamptz started_at
+        timestamptz completed_at
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    extraction_records {
+        uuid id PK
+        uuid document_id FK
+        uuid owner_id
+        uuid tenant_id
+        int record_index
+        varchar source_location "page:N or Sheet!row:N"
+        varchar invoice_number "GIN pg_trgm index"
+        varchar invoice_date
+        varchar supplier_name "GIN pg_trgm index"
+        varchar customer_name
+        varchar currency
+        numeric subtotal "Numeric(18,4)"
+        numeric tax "Numeric(18,4)"
+        numeric total "Numeric(18,4)"
+        jsonb uncertain_fields
+        bool is_valid
+        bool needs_manual_review
+        bool is_manually_corrected
+        int version "Optimistic lock"
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    line_item_records {
+        uuid id PK
+        uuid extraction_id FK
+        int line_index
+        text description
+        numeric quantity "Numeric(18,4)"
+        numeric unit_price "Numeric(18,4)"
+        numeric amount "Numeric(18,4)"
+    }
+
+    validation_issue_records {
+        uuid id PK
+        uuid document_id FK
+        uuid extraction_id FK
+        varchar rule_code "MISSING_FIELD|INVALID_NUMBER|LINE_ITEM_MISMATCH|TOTAL_MISMATCH|DUPLICATE_INVOICE"
+        varchar severity "error|warning"
+        varchar field_name
+        text message
+        bool resolved
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    reconciliation_runs {
+        uuid id PK
+        uuid owner_id
+        uuid tenant_id
+        varchar triggered_by
+        varchar status "running|completed|partial|failed"
+        jsonb requested_document_ids
+        bool include_pdf_to_pdf
+        bool include_pdf_to_spreadsheet
+        int total_checked
+        int matched_count
+        int mismatch_count
+        int needs_review_count
+        text error_summary
+        timestamptz completed_at
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    reconciliation_records {
+        uuid id PK
+        uuid run_id
+        uuid owner_id
+        uuid tenant_id
+        uuid source_document_id FK
+        uuid target_document_id FK
+        varchar target_provenance
+        varchar verification_type "pdf_to_pdf|pdf_to_spreadsheet"
+        varchar status "matched|amount_mismatch|date_mismatch|missing_counterpart|pdf_pdf_conflict"
+        bool needs_manual_review
+        jsonb discrepancies
+        varchar reviewed_by
+        text resolution_note
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    audit_logs {
+        uuid id PK
+        uuid document_id FK "ON DELETE RESTRICT"
+        uuid extraction_id FK "ON DELETE SET NULL"
+        uuid owner_id
+        uuid tenant_id
+        varchar stage
+        varchar action
+        varchar actor
+        jsonb details
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    users {
+        uuid id PK
+        varchar registration_id UK
+        varchar email UK
+        varchar phone_number UK
+        varchar full_name
+        varchar hashed_password "scrypt hash"
+        varchar role "viewer|operator|reviewer|admin"
+        uuid tenant_id
+        uuid manager_id FK
+        bool is_active
+        bool is_email_verified
+        timestamptz email_verified_at
+        timestamptz deleted_at
+        timestamptz last_login_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    user_sessions {
+        uuid id PK
+        uuid user_id FK
+        uuid token_family_id
+        varchar jti UK
+        varchar access_jti
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz revoked_at
+        varchar replaced_by_jti
+        varchar ip_address
+        varchar user_agent
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    password_reset_tokens {
+        uuid id PK
+        uuid user_id FK
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz used_at
+        timestamptz invalidated_at
+        varchar requested_ip
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    security_audit_logs {
+        uuid id PK
+        uuid target_user_id FK
+        uuid actor_user_id FK
+        varchar actor
+        uuid tenant_id
+        varchar action
+        jsonb details
+        varchar ip_address
+        timestamptz created_at
+        timestamptz updated_at
+    }

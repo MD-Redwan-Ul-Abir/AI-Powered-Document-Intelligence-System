@@ -1,1 +1,74 @@
-%% System architecture Mermaid diagram (placeholder).
+flowchart TB
+    subgraph ClientLayer["Client & Next.js 15 Frontend (port 3000)"]
+        Browser["User Browser (Desktop & Mobile UI)"]
+        NextUI["Next.js App Router Pages<br/>(/, /upload, /documents, /jobs, /extractions,<br/>/reconciliation, /search, /admin/users)"]
+        NextBFF["Next.js BFF Session Proxy<br/>(/api/session/login, register, refresh, logout, bootstrap)<br/>HttpOnly Refresh Cookie + In-Memory Access Token"]
+        Browser --> NextUI
+        NextUI <--> NextBFF
+    end
+
+    subgraph APILayer["FastAPI v1 Backend (app/main.py, port 8000)"]
+        SecMW["Security Headers + CORS + Correlation-ID Middleware"]
+        RateLimit["Redis Sliding/Fixed-Window Rate Limiter<br/>(IP/User + Trusted Proxy Resolution)"]
+        AuthRBAC["Auth & Hierarchical RBAC<br/>(JWT HS256 / X-API-Key, viewer < operator < reviewer < admin,<br/>Tenant & Owner AccessScope)"]
+        APIRoutes["REST v1 Routers<br/>(/auth, /admin, /documents, /jobs, /extractions,<br/>/reconciliation, /search, /health, /metrics)"]
+        BFFExports["Export & Admin Services<br/>(CSV Formula-Safe / JSON / Markdown Audit Reports,<br/>Password Reset & Immutable SecurityAuditLog)"]
+        SecMW --> RateLimit --> AuthRBAC --> APIRoutes --> BFFExports
+    end
+
+    NextUI -->|"Bearer JWT + X-Correlation-ID"| SecMW
+    NextBFF -->|"POST /api/v1/auth/*"| SecMW
+
+    subgraph IngestionQueue["Streaming Ingestion & Async Broker"]
+        Storage["LocalStorageBackend<br/>(1 MB Chunks, Date-Partitioned:<br/>storage/uploads/YYYY/MM/DD/doc_id)"]
+        Guard["IngestionGuard<br/>(Magic Bytes, Zip-Bomb Ratio Check, SHA-256 Dedup)"]
+        Redis["Redis 7<br/>(Celery Broker, Cache Prefix Scan,<br/>Token Revocation, Auto-Renewing Distributed Locks)"]
+        QHigh["Celery Queue: high_priority<br/>(concurrency=4, standard docs & recon)"]
+        QHeavy["Celery Queue: heavy_pdf<br/>(concurrency=2, prefetch=1, PDFs >= 5 MB)"]
+    end
+
+    APIRoutes --> Storage
+    APIRoutes --> Guard
+    APIRoutes -->|"Enqueue Job / Cache Read-Through"| Redis
+    Redis --> QHigh
+    Redis --> QHeavy
+
+    subgraph WorkersAndPipeline["Celery Workers & Document Processing Pipeline"]
+        PipelineRunner["PipelineRunner (Lock: lock:doc:{id})"]
+        PDFProc["PDFProcessor (PyMuPDF)<br/>One-Page-at-a-Time Stream + store_shrink(100)"]
+        OCRProc["ImageOCRProcessor<br/>(OpenCV Denoise + Adaptive Threshold + Deskew + Tesseract)"]
+        SheetProc["SpreadsheetParser<br/>(openpyxl read-only XLSX, xlrd XLS, Sniffed CSV)"]
+        QHigh --> PipelineRunner
+        QHeavy --> PipelineRunner
+        PipelineRunner --> PDFProc
+        PipelineRunner --> OCRProc
+        PipelineRunner --> SheetProc
+    end
+
+    subgraph AIEngine["AI Engine & Deterministic Verification"]
+        Extractor["InvoiceExtractor<br/>(Chunking 12k chars, Temp=0.0, Backoff Retry,<br/>Primary gemini-4-hydrogen -> Fallback gemini-3.5-flash-lite)"]
+        Schemas["Pydantic ExtractedInvoice<br/>(Nullable Fields, NormalizedDecimal, Comma/OCR Flags)"]
+        Validator["InvoiceValidator<br/>(Decimal Math +/-0.02, Dates, Line Sums,<br/>Discounts, Duplicate Check, OCR Threshold 75.0)"]
+        CrossVerifier["CrossVerifier<br/>(Bidirectional PDF-to-PDF & PDF-to-Spreadsheet<br/>Persisted Runs via run_id)"]
+        Embeddings["EmbeddingProvider<br/>(Gemini gemini-embedding-001 768-dim<br/>with Deterministic Hash Fallback)"]
+        PDFProc --> Extractor
+        OCRProc --> Extractor
+        Extractor --> Schemas --> Validator
+        SheetProc --> Validator
+        PipelineRunner --> Embeddings
+        APIRoutes -->|"POST /reconciliation/run / PATCH review"| CrossVerifier
+    end
+
+    subgraph DataStore["PostgreSQL 16 + pgvector Storage & Hybrid Search"]
+        PGCore["Relational Tables<br/>(documents, processing_jobs, extraction_records,<br/>line_item_records, validation_issue_records,<br/>reconciliation_runs, reconciliation_records)"]
+        PGAuditAuth["Auth & Immutable Audit Tables<br/>(users, user_sessions, password_reset_tokens,<br/>audit_logs [ON DELETE RESTRICT], security_audit_logs)"]
+        PGSearch["Hybrid Search Indexes<br/>(GIN pg_trgm, Full-Text to_tsvector/search_vector,<br/>pgvector HNSW embedding cosine similarity)"]
+    end
+
+    Validator --> PGCore
+    PipelineRunner --> PGAuditAuth
+    Embeddings --> PGSearch
+    CrossVerifier --> PGCore
+    APIRoutes <-->|"Scoped Read / Optimistic Version PATCH (409 on Stale)"| PGCore
+    APIRoutes <-->|"Keyword + Trigram + Cosine Fusion"| PGSearch
+    APIRoutes --> PGAuditAuth
