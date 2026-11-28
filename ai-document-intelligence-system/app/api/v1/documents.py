@@ -194,20 +194,16 @@ async def reprocess_document(
     principal: AuthPrincipal = Depends(require_min_role(UserRole.REVIEWER)),  # noqa: B008
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
     ingestion_service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
-    redis: RedisClient = Depends(get_redis),  # noqa: B008
 ) -> JobStatusResponse:
     """Re-enqueue processing for an existing scoped document."""
     scope = await resolve_access_scope(principal, session)
     body = payload or ReprocessJobRequest()
-    job_resp = await ingestion_service.reprocess_document(
+    return await ingestion_service.reprocess_document(
         document_id,
         force=body.force,
         actor=principal.subject,
         scope=scope,
     )
-    await cache_delete_prefix(redis, f"doc:detail:{document_id}:")
-    await cache_delete_prefix(redis, "docs:list:")
-    return job_resp
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

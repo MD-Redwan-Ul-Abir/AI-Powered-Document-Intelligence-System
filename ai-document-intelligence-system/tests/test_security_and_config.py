@@ -273,6 +273,7 @@ def test_production_config_fails_fast_on_insecure_defaults(tmp_path: Path) -> No
         "gemini_api_key": "real-gemini-prod-credential-val",
         "openai_api_key": None,
         "cors_allowed_origins": "https://app.example.com",
+        "password_reset_expose_dev_token": False,
         "storage_local_path": tmp_path / "uploads",
     }
 

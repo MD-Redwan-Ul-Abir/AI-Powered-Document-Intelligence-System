@@ -110,12 +110,31 @@ def _check_missing_fields(invoice: ExtractedInvoice) -> list[ValidationIssue]:
     return issues
 
 
+_DISCOUNT_LINE_KEYWORDS: tuple[str, ...] = (
+    "discount",
+    "rebate",
+    "deduction",
+    "allowance",
+    "credit",
+    "promo",
+    "adjustment",
+)
+
+
+def _is_discount_adjustment_line(description: str | None, quantity: Decimal | None) -> bool:
+    """Return True when negative line-item pricing represents a labeled discount/credit line."""
+    if quantity is not None and quantity < Decimal("0"):
+        return False
+    desc = (description or "").lower()
+    return any(keyword in desc for keyword in _DISCOUNT_LINE_KEYWORDS)
+
+
 def _check_numbers_and_dates(
     invoice: ExtractedInvoice,
     *,
     is_credit_note: bool,
 ) -> list[ValidationIssue]:
-    """Flag negative monetary values (unless credit note) and anomalous dates."""
+    """Flag negative monetary values (unless credit note or labeled discount line) and bad dates."""
     issues: list[ValidationIssue] = []
     if not is_credit_note:
         for field_name in ("subtotal", "tax", "total"):
@@ -131,9 +150,12 @@ def _check_numbers_and_dates(
                 )
 
         for idx, item in enumerate(invoice.line_items, start=1):
+            allow_negative_price = _is_discount_adjustment_line(item.description, item.quantity)
             for attr in ("quantity", "unit_price", "amount"):
                 val: Decimal | None = getattr(item, attr)
                 if val is not None and val < Decimal("0"):
+                    if allow_negative_price and attr in ("unit_price", "amount"):
+                        continue
                     issues.append(
                         ValidationIssue(
                             rule_code=ValidationRuleCode.INVALID_NUMBER,

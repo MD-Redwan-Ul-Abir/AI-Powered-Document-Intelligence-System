@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import uuid  # noqa: TC003
+import uuid
 from datetime import datetime  # noqa: TC003
 from decimal import Decimal  # noqa: TC003
 from enum import StrEnum
@@ -58,6 +58,15 @@ class VerificationType(StrEnum):
 
     PDF_TO_PDF = "pdf_to_pdf"
     PDF_TO_SPREADSHEET = "pdf_to_spreadsheet"
+
+
+class ReconciliationRunStatus(StrEnum):
+    """Lifecycle status for persisted multi-document reconciliation runs."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    FAILED = "failed"
 
 
 class UserRole(StrEnum):
@@ -312,6 +321,52 @@ class ValidationIssueRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     extraction: Mapped[ExtractionRecord | None] = relationship(back_populates="validation_issues")
 
 
+class ReconciliationRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Persisted batch/multi-document reconciliation execution metadata and summary."""
+
+    __tablename__ = "reconciliation_runs"
+    __table_args__ = (
+        Index("ix_reconciliation_runs_status_created", "status", "created_at"),
+        Index("ix_reconciliation_runs_tenant_deleted", "tenant_id", "deleted_at"),
+    )
+
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
+    triggered_by: Mapped[str] = mapped_column(String(128), default="system", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default=ReconciliationRunStatus.RUNNING.value,
+        nullable=False,
+        index=True,
+    )
+    requested_document_ids: Mapped[list[str]] = mapped_column(
+        FlexibleJSON,
+        default=list,
+        nullable=False,
+    )
+    include_pdf_to_pdf: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    include_pdf_to_spreadsheet: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    total_checked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    matched_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mismatch_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    needs_review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+
+
 class ReconciliationRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Cross-verification result between PDF/image documents and spreadsheets."""
 
@@ -395,12 +450,30 @@ class AuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     document: Mapped[Document] = relationship(back_populates="audit_logs")
 
 
+def _generate_registration_id() -> str:
+    """Generate a unique human-readable registration identifier for User accounts."""
+    return f"REG-{uuid.uuid4().hex[:10].upper()}"
+
+
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Application user account with role, hierarchy, tenant, and soft-delete state."""
 
     __tablename__ = "users"
 
+    registration_id: Mapped[str | None] = mapped_column(
+        String(32),
+        default=_generate_registration_id,
+        nullable=True,
+        unique=True,
+        index=True,
+    )
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    phone_number: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        unique=True,
+        index=True,
+    )
     full_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(
@@ -421,6 +494,11 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
@@ -474,6 +552,68 @@ class UserSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class PasswordResetToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Time-limited, single-use hashed password reset token bound to a user account."""
+
+    __tablename__ = "password_reset_tokens"
+    __table_args__ = (Index("ix_password_reset_tokens_user_expires", "user_id", "expires_at"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    requested_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    user: Mapped[User] = relationship()
+
+
+class SecurityAuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Immutable audit log recording user administration, RBAC, and password-reset events."""
+
+    __tablename__ = "security_audit_logs"
+    __table_args__ = (
+        Index("ix_security_audit_logs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_security_audit_logs_target_created", "target_user_id", "created_at"),
+    )
+
+    target_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    actor: Mapped[str] = mapped_column(String(128), default="system", nullable=False)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    details: Mapped[dict[str, Any]] = mapped_column(FlexibleJSON, default=dict, nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
 
 
 RefreshToken = UserSession

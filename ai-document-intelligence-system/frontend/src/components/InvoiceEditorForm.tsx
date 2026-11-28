@@ -1,1 +1,1 @@
-/** Manual invoice and line-item correction form component. */
+export { InvoiceEditorForm } from "@/features/documents/InvoiceEditorForm";

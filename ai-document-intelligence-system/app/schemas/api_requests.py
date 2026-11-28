@@ -11,10 +11,27 @@ from uuid import UUID  # noqa: TC003
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ai_engine.schemas import NormalizedDecimal  # noqa: TC001
-from app.db.models import DocumentStatus  # noqa: TC001
+from app.db.models import DocumentStatus, UserRole  # noqa: TC001
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHONE_STRIP_RE = re.compile(r"[\s\-().]+")
+_PHONE_VALID_RE = re.compile(r"^\+?[0-9]{7,15}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _normalize_and_validate_email(value: str) -> str:
+    """Normalize email to lowercase and verify basic format."""
+    normalized = value.strip().lower()
+    if not _EMAIL_RE.match(normalized):
+        raise ValueError("Invalid email address format.")
+    return normalized
+
+
+def _validate_password_complexity(value: str) -> str:
+    """Require at least one letter and one number in user passwords."""
+    if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
+        raise ValueError("Password must include at least one letter and one number.")
+    return value
 
 
 class SearchMode(StrEnum):
@@ -145,6 +162,40 @@ class ReprocessJobRequest(BaseModel):
     force: bool = False
 
 
+class RegisterRequest(BaseModel):
+    """Self-service registration credentials and basic identity fields."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str = Field(..., min_length=3, max_length=255)
+    phone_number: str = Field(..., min_length=7, max_length=32)
+    password: str = Field(..., min_length=8, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def validate_and_normalize_email(cls, value: str) -> str:
+        """Normalize email to lowercase and verify basic format."""
+        return _normalize_and_validate_email(value)
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_and_normalize_phone(cls, value: str) -> str:
+        """Strip formatting punctuation and verify 7..15 digits with optional leading +."""
+        normalized = _PHONE_STRIP_RE.sub("", value.strip())
+        if not _PHONE_VALID_RE.match(normalized):
+            raise ValueError(
+                "Phone number must contain 7 to 15 digits (optional leading +)."
+            )
+        return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, value: str) -> str:
+        """Require at least one letter and one number in registration passwords."""
+        return _validate_password_complexity(value)
+
+
 class LoginRequest(BaseModel):
     """Credentials payload for email/password authentication."""
 
@@ -157,10 +208,7 @@ class LoginRequest(BaseModel):
     @classmethod
     def validate_and_normalize_email(cls, value: str) -> str:
         """Normalize email to lowercase and verify basic format."""
-        normalized = value.strip().lower()
-        if not _EMAIL_RE.match(normalized):
-            raise ValueError("Invalid email address format.")
-        return normalized
+        return _normalize_and_validate_email(value)
 
 
 class RefreshTokenRequest(BaseModel):
@@ -177,3 +225,50 @@ class LogoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     refresh_token: str | None = Field(default=None, min_length=16, max_length=4096)
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Public password reset initiation payload accepting a user's email address."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    email: str = Field(..., min_length=3, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def validate_and_normalize_email(cls, value: str) -> str:
+        """Normalize email to lowercase and verify basic format."""
+        return _normalize_and_validate_email(value)
+
+
+class ResetPasswordRequest(BaseModel):
+    """Password reset completion payload binding single-use token and new password."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    token: str = Field(..., min_length=16, max_length=512)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_strength(cls, value: str) -> str:
+        """Require at least one letter and one number in new passwords."""
+        return _validate_password_complexity(value)
+
+
+class AdminUpdateRoleRequest(BaseModel):
+    """Admin request payload for changing a user's RBAC role."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    role: UserRole
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class AdminUpdateStatusRequest(BaseModel):
+    """Admin request payload for activating or deactivating a user account."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    is_active: bool
+    reason: str | None = Field(default=None, max_length=500)

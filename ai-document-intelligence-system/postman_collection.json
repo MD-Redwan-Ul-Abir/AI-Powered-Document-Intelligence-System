@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "a7f3c8e2-9d41-4b5a-8e62-1f90c3b7a210",
-    "name": "AI-Powered Document Intelligence System API",
-    "description": "Complete Postman Collection v2.1.0 for the AI-Powered Document Intelligence System FastAPI backend.\n\nAuthentication Notes:\n- When AUTH_ENABLED=false (default local dev), endpoints accept unauthenticated requests.\n- When AUTH_ENABLED=true, collection-level Bearer JWT auth uses {{auth_token}} (HS256 signed with JWT_SECRET_KEY) or you can send an X-API-Key header.\n- Health & Metrics endpoints explicitly disable auth (noauth).",
+    "name": "AI-Powered Document Intelligence System API (v2)",
+    "description": "Complete Postman Collection v2.1.0 for all FastAPI v1 endpoints.\n\nQuick Start:\n1. Default dev (.env has AUTH_ENABLED=false): run Health -> Upload Documents -> Get Document Status -> Extractions -> Reconciliation -> Exports -> Search directly.\n2. Auth enabled (AUTH_ENABLED=true): Register or Login (auto-saves {{auth_token}} and {{refresh_token}}), or pass X-API-Key. Expired/invalid/revoked tokens return 401 with TOKEN_EXPIRED / TOKEN_INVALID / TOKEN_REVOKED.\n\nRole Requirements (when AUTH_ENABLED=true):\n- viewer+: list/read documents, extractions, jobs, search\n- operator+: upload documents\n- reviewer+: health?include_workers=true, metrics/summary, reprocess, extraction corrections/audit logs, reconciliation runs/results, CSV/JSON/Markdown exports\n- admin: DELETE /documents/{document_id}, /api/v1/admin/* user/role/status & security audit logs",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -27,6 +27,41 @@
       "type": "string"
     },
     {
+      "key": "refresh_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "user_email",
+      "value": "user@example.com",
+      "type": "string"
+    },
+    {
+      "key": "user_name",
+      "value": "Redwan Abir",
+      "type": "string"
+    },
+    {
+      "key": "user_phone",
+      "value": "+8801711000001",
+      "type": "string"
+    },
+    {
+      "key": "user_password",
+      "value": "Password123",
+      "type": "string"
+    },
+    {
+      "key": "registration_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "api_key",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "document_id",
       "value": "00000000-0000-0000-0000-000000000001",
       "type": "string"
@@ -34,6 +69,11 @@
     {
       "key": "extraction_id",
       "value": "00000000-0000-0000-0000-000000000002",
+      "type": "string"
+    },
+    {
+      "key": "extraction_version",
+      "value": "1",
       "type": "string"
     },
     {
@@ -50,44 +90,598 @@
       "key": "run_id",
       "value": "00000000-0000-0000-0000-000000000005",
       "type": "string"
+    },
+    {
+      "key": "target_user_id",
+      "value": "00000000-0000-0000-0000-000000000006",
+      "type": "string"
+    },
+    {
+      "key": "reset_token",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
     {
-      "name": "Health & Metrics",
-      "description": "Public liveness, readiness, and operational summary endpoints (noauth).",
+      "name": "Auth",
+      "description": "Self-service registration, JWT login, session profile, refresh-token rotation, and logout revocation endpoints.",
       "item": [
         {
-          "name": "Readiness Probe (Default)",
+          "name": "Register (Create Account)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    if (data.access_token) {",
+                  "        pm.collectionVariables.set('auth_token', data.access_token);",
+                  "    }",
+                  "    if (data.refresh_token) {",
+                  "        pm.collectionVariables.set('refresh_token', data.refresh_token);",
+                  "    }",
+                  "    if (data.user && data.user.registration_id) {",
+                  "        pm.collectionVariables.set('registration_id', data.user.registration_id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "auth": {
               "type": "noauth"
             },
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"{{user_name}}\",\n  \"email\": \"{{user_email}}\",\n  \"phone_number\": \"{{user_phone}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
             "url": {
-              "raw": "{{base_url}}/api/v1/health?include_workers=false",
+              "raw": "{{base_url}}/api/v1/auth/register",
               "host": [
                 "{{base_url}}"
               ],
               "path": [
                 "api",
                 "v1",
-                "health"
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registers a new operator account with full_name, email, phone_number, and password (without email verification), generates registration_id, and saves {{auth_token}} and {{refresh_token}}."
+          },
+          "response": []
+        },
+        {
+          "name": "Login (Obtain Access & Refresh Tokens)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data.access_token) {",
+                  "        pm.collectionVariables.set('auth_token', data.access_token);",
+                  "    }",
+                  "    if (data.refresh_token) {",
+                  "        pm.collectionVariables.set('refresh_token', data.refresh_token);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates email/password credentials and automatically saves {{auth_token}} and {{refresh_token}}."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current User Profile (/me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Returns the authenticated principal's user profile, role, tenant_id, and manager_id."
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh Token (Rotate Session Tokens)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data.access_token) {",
+                  "        pm.collectionVariables.set('auth_token', data.access_token);",
+                  "    }",
+                  "    if (data.refresh_token) {",
+                  "        pm.collectionVariables.set('refresh_token', data.refresh_token);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Rotates {{refresh_token}} (revoking the prior token) and saves the newly issued {{auth_token}} and {{refresh_token}}."
+          },
+          "response": []
+        },
+        {
+          "name": "Logout (Revoke Session & Tokens)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    pm.collectionVariables.set('auth_token', '');",
+                  "    pm.collectionVariables.set('refresh_token', '');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes the active session, access token JTI, and refresh token in Redis and PostgreSQL, then clears saved token variables."
+          },
+          "response": []
+        },
+        {
+          "name": "Forgot Password (Request Reset Token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data.debug_reset_token) {",
+                  "        pm.collectionVariables.set('reset_token', data.debug_reset_token);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{user_email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/forgot-password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "forgot-password"
+              ]
+            },
+            "description": "Issues a time-limited single-use hashed password reset token with safe non-enumerating output. Set PASSWORD_RESET_EXPOSE_DEV_TOKEN=true locally to return debug_reset_token without SMTP."
+          },
+          "response": []
+        },
+        {
+          "name": "Reset Password (Consume Token)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{reset_token}}\",\n  \"new_password\": \"NewPassword123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/reset-password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "reset-password"
+              ]
+            },
+            "description": "Validates single-use reset token, updates password, and revokes all active sessions and refresh tokens for the user."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Admin User Management",
+      "description": "Tenant-scoped admin-only endpoints for user directory, RBAC role updates, account activation/deactivation, and immutable security audit logs.",
+      "item": [
+        {
+          "name": "List Users (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('target_user_id', body.items[0].id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/users?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users"
               ],
               "query": [
                 {
-                  "key": "include_workers",
-                  "value": "false",
-                  "description": "Set to true to also ping active Celery workers.",
+                  "key": "role",
+                  "value": "operator",
+                  "description": "Optional role filter: viewer, operator, reviewer, admin.",
+                  "disabled": true
+                },
+                {
+                  "key": "is_active",
+                  "value": "true",
+                  "description": "Optional active state filter.",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "redwan",
+                  "description": "Optional search across email, full_name, or registration_id.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
                   "disabled": false
                 }
               ]
             },
-            "description": "Checks PostgreSQL (SELECT 1), Redis (PING), and optionally active Celery workers."
+            "description": "Lists users within caller admin's tenant scope. Requires admin role."
           },
           "response": []
         },
+        {
+          "name": "Get User by ID (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/users/:user_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users",
+                ":user_id"
+              ],
+              "variable": [
+                {
+                  "key": "user_id",
+                  "value": "{{target_user_id}}",
+                  "description": "UUID of the target user within tenant scope."
+                }
+              ]
+            },
+            "description": "Returns metadata for one user within caller admin's tenant scope. Requires admin role."
+          },
+          "response": []
+        },
+        {
+          "name": "Update User Role (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"reviewer\",\n  \"reason\": \"Promoted for financial audit sign-off\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/users/:user_id/role",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users",
+                ":user_id",
+                "role"
+              ],
+              "variable": [
+                {
+                  "key": "user_id",
+                  "value": "{{target_user_id}}",
+                  "description": "UUID of the target user to update."
+                }
+              ]
+            },
+            "description": "Assigns a valid RBAC role (viewer, operator, reviewer, admin), blocks self-demotion/last-admin lockout, and records an immutable audit entry. Requires admin role."
+          },
+          "response": []
+        },
+        {
+          "name": "Update User Status (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": false,\n  \"reason\": \"Temporary account suspension\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/users/:user_id/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "users",
+                ":user_id",
+                "status"
+              ],
+              "variable": [
+                {
+                  "key": "user_id",
+                  "value": "{{target_user_id}}",
+                  "description": "UUID of the target user to activate/deactivate."
+                }
+              ]
+            },
+            "description": "Activates or deactivates a user, prevents self-lockout, revokes sessions on deactivation, and records an immutable audit log. Requires admin role."
+          },
+          "response": []
+        },
+        {
+          "name": "List Security Audit Logs (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/audit-logs?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "action",
+                  "value": "admin.user_role_updated",
+                  "disabled": true
+                },
+                {
+                  "key": "target_user_id",
+                  "value": "{{target_user_id}}",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Lists immutable admin/RBAC and password reset security audit entries scoped to caller's tenant. Requires admin role."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Health & Metrics",
+      "description": "Public liveness/readiness probes and protected worker-inspection and metrics endpoints.",
+      "item": [
         {
           "name": "Liveness Probe",
           "request": {
@@ -108,16 +702,44 @@
                 "live"
               ]
             },
-            "description": "Lightweight liveness probe confirming the FastAPI process is responsive."
+            "description": "Public lightweight liveness check confirming the FastAPI process is up."
           },
           "response": []
         },
         {
-          "name": "Readiness Probe (With Workers)",
+          "name": "Readiness Probe (DB & Redis)",
           "request": {
             "auth": {
               "type": "noauth"
             },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/health?include_workers=false",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ],
+              "query": [
+                {
+                  "key": "include_workers",
+                  "value": "false",
+                  "description": "Leave false for public DB/Redis readiness; true requires reviewer+ auth.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Verifies PostgreSQL (SELECT 1) and Redis (PING). Returns HTTP 503 if either core dependency is unhealthy."
+          },
+          "response": []
+        },
+        {
+          "name": "Readiness Probe (With Celery Workers)",
+          "request": {
             "method": "GET",
             "header": [],
             "url": {
@@ -135,21 +757,18 @@
                 {
                   "key": "include_workers",
                   "value": "true",
-                  "description": "Include Celery worker ping status in readiness payload.",
+                  "description": "Inspects active Celery workers (requires reviewer+ role when AUTH_ENABLED=true).",
                   "disabled": false
                 }
               ]
             },
-            "description": "Full readiness probe verifying DB, Redis, and Celery worker availability."
+            "description": "Full dependency check including Celery worker ping status. Requires reviewer+ role when AUTH_ENABLED=true."
           },
           "response": []
         },
         {
           "name": "System Metrics Summary",
           "request": {
-            "auth": {
-              "type": "noauth"
-            },
             "method": "GET",
             "header": [],
             "url": {
@@ -164,7 +783,7 @@
                 "summary"
               ]
             },
-            "description": "Returns aggregated counts across documents, extractions, pending reviews, jobs, and unresolved reconciliations."
+            "description": "Returns scoped aggregate counts across documents, extractions, pending reviews, jobs, and unresolved reconciliations (requires reviewer+ role)."
           },
           "response": []
         }
@@ -172,7 +791,7 @@
     },
     {
       "name": "Documents",
-      "description": "Document upload (streaming multipart), listing, detail inspection, job status polling, reprocessing, and deletion.",
+      "description": "Atomic multipart upload, paginated listing, detail view, job polling, reprocessing, and soft deletion.",
       "item": [
         {
           "name": "Upload Documents",
@@ -203,7 +822,7 @@
               {
                 "key": "Idempotency-Key",
                 "value": "upload-batch-001",
-                "description": "Optional idempotency key cached in Redis for 3600s to prevent duplicate ingestion on retries.",
+                "description": "Optional scoped idempotency key cached in Redis for 3600s.",
                 "type": "text",
                 "disabled": true
               }
@@ -215,7 +834,7 @@
                   "key": "files",
                   "type": "file",
                   "src": "manual_test_files/sample_invoices.pdf",
-                  "description": "Select one or more financial documents (PDF, PNG, JPG, TIFF, XLSX, XLS, CSV)."
+                  "description": "One or more valid files (PDF, PNG, JPG, TIFF, XLSX, XLS, CSV)."
                 }
               ]
             },
@@ -231,7 +850,7 @@
                 "upload"
               ]
             },
-            "description": "Streams uploaded files in chunks, validates magic bytes, deduplicates via SHA-256, and enqueues Celery jobs (high_priority vs heavy_pdf)."
+            "description": "Streams files up to MAX_UPLOAD_BATCH_FILES (default 20), validates magic bytes and XLSX zip-bomb limits, deduplicates SHA-256 within caller scope, and enqueues Celery tasks. Requires operator+."
           },
           "response": []
         },
@@ -270,13 +889,13 @@
                 {
                   "key": "status",
                   "value": "needs_review",
-                  "description": "Filter by status: pending, queued, processing, completed, needs_review, failed.",
+                  "description": "Optional filter: pending, queued, processing, completed, needs_review, failed.",
                   "disabled": true
                 },
                 {
                   "key": "format",
                   "value": "pdf",
-                  "description": "Filter by detected_format: pdf, jpeg, png, tiff, xlsx, xls, csv.",
+                  "description": "Optional filter: pdf, jpeg, png, tiff, xlsx, xls, csv.",
                   "disabled": true
                 },
                 {
@@ -293,7 +912,7 @@
                 }
               ]
             },
-            "description": "Returns paginated document metadata filtered by status or format (Redis-cached)."
+            "description": "Returns paginated active documents within caller scope (Redis-cached). Requires viewer+."
           },
           "response": []
         },
@@ -308,6 +927,9 @@
                   "    const doc = pm.response.json();",
                   "    if (Array.isArray(doc.extractions) && doc.extractions.length > 0) {",
                   "        pm.collectionVariables.set('extraction_id', doc.extractions[0].id);",
+                  "        if (doc.extractions[0].version !== undefined) {",
+                  "            pm.collectionVariables.set('extraction_version', String(doc.extractions[0].version));",
+                  "        }",
                   "    }",
                   "    if (Array.isArray(doc.jobs) && doc.jobs.length > 0) {",
                   "        pm.collectionVariables.set('job_id', doc.jobs[0].id);",
@@ -336,16 +958,32 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "UUID of the ingested document."
+                  "description": "UUID of the active scoped document."
                 }
               ]
             },
-            "description": "Returns full document details including extractions, line items, validation issues, and jobs."
+            "description": "Returns full document detail with extractions, line items, validation issues, and jobs (Redis-cached). Requires viewer+."
           },
           "response": []
         },
         {
           "name": "Get Document Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const job = pm.response.json();",
+                  "    if (job.id) {",
+                  "        pm.collectionVariables.set('job_id', job.id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "header": [],
@@ -365,16 +1003,32 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "UUID of the ingested document."
+                  "description": "UUID of the document."
                 }
               ]
             },
-            "description": "Returns latest processing job status, stage, and progress percentage for the document."
+            "description": "Returns latest processing job status, progress_percent, and stage for a scoped document. Requires viewer+."
           },
           "response": []
         },
         {
           "name": "Reprocess Document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "    const job = pm.response.json();",
+                  "    if (job.id) {",
+                  "        pm.collectionVariables.set('job_id', job.id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -408,16 +1062,16 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "UUID of the document to re-enqueue for processing."
+                  "description": "UUID of the document to re-enqueue."
                 }
               ]
             },
-            "description": "Creates and dispatches a fresh background processing job for an existing document."
+            "description": "Enqueues a new background processing job and invalidates document caches. Requires reviewer+."
           },
           "response": []
         },
         {
-          "name": "Delete Document",
+          "name": "Delete Document (Soft Delete)",
           "request": {
             "method": "DELETE",
             "header": [],
@@ -436,11 +1090,11 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "UUID of the document to delete (cascades child records and removes stored file)."
+                  "description": "UUID of the document to soft-delete."
                 }
               ]
             },
-            "description": "Deletes the document record, cascades extractions/jobs/issues/audit logs, deletes stored file, and invalidates caches."
+            "description": "Soft-deletes the document and child records while preserving immutable audit logs, removing stored file, and clearing caches. Requires admin role."
           },
           "response": []
         }
@@ -448,7 +1102,7 @@
     },
     {
       "name": "Extractions & Manual Review",
-      "description": "Inspect extracted invoices, apply optimistic-locked manual corrections, and read audit trails.",
+      "description": "Scoped extraction listing, optimistic-locked manual corrections, and preserved audit logs.",
       "item": [
         {
           "name": "List Extractions",
@@ -461,6 +1115,9 @@
                   "    const body = pm.response.json();",
                   "    if (Array.isArray(body.items) && body.items.length > 0) {",
                   "        pm.collectionVariables.set('extraction_id', body.items[0].id);",
+                  "        if (body.items[0].version !== undefined) {",
+                  "            pm.collectionVariables.set('extraction_version', String(body.items[0].version));",
+                  "        }",
                   "    }",
                   "}"
                 ],
@@ -491,19 +1148,19 @@
                 {
                   "key": "needs_manual_review",
                   "value": "true",
-                  "description": "Filter records requiring human review (true or false).",
+                  "description": "Filter records flagged for manual review (true or false).",
                   "disabled": true
                 },
                 {
                   "key": "supplier_name",
                   "value": "Delta",
-                  "description": "Case-insensitive partial match on supplier_name.",
+                  "description": "Escaped case-insensitive partial match on supplier_name.",
                   "disabled": true
                 },
                 {
                   "key": "invoice_number",
                   "value": "INV-2026-1002",
-                  "description": "Case-insensitive partial match on invoice_number.",
+                  "description": "Escaped case-insensitive partial match on invoice_number.",
                   "disabled": true
                 },
                 {
@@ -520,12 +1177,31 @@
                 }
               ]
             },
-            "description": "Returns paginated extracted invoice records with validity, review, supplier, and invoice-number filters."
+            "description": "Returns paginated active extracted records with validity, manual-review, supplier, and invoice filters. Requires viewer+."
           },
           "response": []
         },
         {
           "name": "List Document Extractions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const items = pm.response.json();",
+                  "    if (Array.isArray(items) && items.length > 0) {",
+                  "        pm.collectionVariables.set('extraction_id', items[0].id);",
+                  "        if (items[0].version !== undefined) {",
+                  "            pm.collectionVariables.set('extraction_version', String(items[0].version));",
+                  "        }",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "GET",
             "header": [],
@@ -549,12 +1225,28 @@
                 }
               ]
             },
-            "description": "Returns all extracted invoice records, line items, and validation issues for a specific document."
+            "description": "Returns active extracted records, line items, and validation issues for a document. Requires viewer+."
           },
           "response": []
         },
         {
           "name": "Correct Extraction (Optimistic Lock)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const rec = pm.response.json();",
+                  "    if (rec.version !== undefined) {",
+                  "        pm.collectionVariables.set('extraction_version', String(rec.version));",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "PATCH",
             "header": [
@@ -565,7 +1257,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"expected_version\": 1,\n  \"invoice_number\": \"INV-2026-1002\",\n  \"invoice_date\": \"2026-11-18\",\n  \"supplier_name\": \"Delta Office Supplies Co.\",\n  \"customer_name\": \"Care Guide Operational Support\",\n  \"currency\": \"USD\",\n  \"subtotal\": \"500.00\",\n  \"tax\": \"50.00\",\n  \"total\": \"550.00\",\n  \"line_items\": [\n    {\n      \"description\": \"Ergonomic Desk Chair\",\n      \"quantity\": \"2.0000\",\n      \"unit_price\": \"250.0000\",\n      \"amount\": \"500.0000\"\n    }\n  ],\n  \"resolution_note\": \"Corrected total after verifying original invoice copy\",\n  \"reconcile_after_save\": true\n}",
+              "raw": "{\n  \"expected_version\": {{extraction_version}},\n  \"invoice_number\": \"INV-2026-1002\",\n  \"invoice_date\": \"2026-11-18\",\n  \"supplier_name\": \"Delta Office Supplies Co.\",\n  \"customer_name\": \"Care Guide Operational Support\",\n  \"currency\": \"USD\",\n  \"subtotal\": \"500.00\",\n  \"tax\": \"50.00\",\n  \"total\": \"550.00\",\n  \"line_items\": [\n    {\n      \"description\": \"Ergonomic Desk Chair\",\n      \"quantity\": \"2.0000\",\n      \"unit_price\": \"250.0000\",\n      \"amount\": \"500.0000\"\n    }\n  ],\n  \"resolution_note\": \"Corrected total after verifying original invoice copy\",\n  \"reconcile_after_save\": false\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -591,7 +1283,7 @@
                 }
               ]
             },
-            "description": "Applies manual corrections with optimistic locking (returns 409 VERSION_CONFLICT if expected_version is stale), re-validates Decimal math, logs AuditLog, and optionally triggers reconciliation."
+            "description": "Applies bounded manual corrections with optimistic locking (409 VERSION_CONFLICT if expected_version is stale), re-validates math, and records immutable AuditLog. Requires reviewer+."
           },
           "response": []
         },
@@ -620,7 +1312,7 @@
                 }
               ]
             },
-            "description": "Returns chronological audit log entries tied to a specific extraction record."
+            "description": "Returns preserved audit history for a scoped extraction record. Requires reviewer+."
           },
           "response": []
         },
@@ -645,11 +1337,203 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "UUID of the parent document."
+                  "description": "UUID of the document (also works after soft delete)."
                 }
               ]
             },
-            "description": "Returns stage-by-stage processing and manual edit audit logs for a document."
+            "description": "Returns chronological audit trail entries for a scoped document, including deleted documents. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Extractions (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/extractions/export?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "extractions",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv",
+                  "description": "Export format: csv or json.",
+                  "disabled": false
+                },
+                {
+                  "key": "is_valid",
+                  "value": "true",
+                  "disabled": true
+                },
+                {
+                  "key": "needs_manual_review",
+                  "value": "true",
+                  "disabled": true
+                },
+                {
+                  "key": "supplier_name",
+                  "value": "Delta",
+                  "disabled": true
+                },
+                {
+                  "key": "invoice_number",
+                  "value": "INV-",
+                  "disabled": true
+                },
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Downloads formula-injection-safe CSV export of scoped extractions. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Extractions (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/extractions/export?format=json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "extractions",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "json",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Downloads structured JSON export of scoped extractions. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Document Audit Report (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/audit-logs/export?format=json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "audit-logs",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "json",
+                  "description": "Audit export format: json, csv, or markdown.",
+                  "disabled": false
+                }
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}",
+                  "description": "UUID of the scoped document."
+                }
+              ]
+            },
+            "description": "Downloads structured JSON audit report (document summary, extractions, reconciliations, and audit timeline). Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Document Audit Report (Markdown)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/audit-logs/export?format=markdown",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "audit-logs",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "markdown",
+                  "disabled": false
+                }
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}"
+                }
+              ]
+            },
+            "description": "Downloads human-readable Markdown audit report for a scoped document. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Document Audit Logs (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/documents/:document_id/audit-logs/export?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "documents",
+                ":document_id",
+                "audit-logs",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv",
+                  "disabled": false
+                }
+              ],
+              "variable": [
+                {
+                  "key": "document_id",
+                  "value": "{{document_id}}"
+                }
+              ]
+            },
+            "description": "Downloads formula-sanitized CSV audit trail for a scoped document. Requires reviewer+."
           },
           "response": []
         }
@@ -657,7 +1541,7 @@
     },
     {
       "name": "Jobs",
-      "description": "Background Celery processing job listing, status checks, and failed-job reprocessing.",
+      "description": "Background Celery processing job listing, status checks, and reprocessing.",
       "item": [
         {
           "name": "List Processing Jobs",
@@ -694,7 +1578,7 @@
                 {
                   "key": "status",
                   "value": "completed",
-                  "description": "Filter by job status: queued, running, completed, failed, cancelled.",
+                  "description": "Filter by status: queued, running, completed, failed, cancelled.",
                   "disabled": true
                 },
                 {
@@ -706,7 +1590,7 @@
                 {
                   "key": "document_id",
                   "value": "{{document_id}}",
-                  "description": "Filter jobs for a specific document UUID.",
+                  "description": "Filter jobs for a document UUID.",
                   "disabled": true
                 },
                 {
@@ -723,7 +1607,7 @@
                 }
               ]
             },
-            "description": "Returns paginated background jobs filtered by status, queue_name, or document_id."
+            "description": "Returns paginated active background jobs within caller scope. Requires viewer+."
           },
           "response": []
         },
@@ -751,12 +1635,28 @@
                 }
               ]
             },
-            "description": "Returns job execution status, progress_percent (0..100), current_stage, attempt_count, and error_message."
+            "description": "Returns job status, progress_percent (0..100), current_stage, attempt_count, and redacted error_message. Requires viewer+."
           },
           "response": []
         },
         {
           "name": "Reprocess Job",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "    const job = pm.response.json();",
+                  "    if (job.id) {",
+                  "        pm.collectionVariables.set('job_id', job.id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -790,11 +1690,11 @@
                 {
                   "key": "job_id",
                   "value": "{{job_id}}",
-                  "description": "UUID of the existing or failed processing job."
+                  "description": "UUID of the processing job to re-enqueue."
                 }
               ]
             },
-            "description": "Re-enqueues document processing for a failed or completed job."
+            "description": "Re-enqueues document processing for an existing scoped job. Requires reviewer+."
           },
           "response": []
         }
@@ -802,7 +1702,7 @@
     },
     {
       "name": "Reconciliation",
-      "description": "Cross-document verification (PDF-to-PDF and PDF-to-Spreadsheet) and discrepancy resolution.",
+      "description": "Scoped cross-document verification (PDF-to-PDF and PDF-to-Spreadsheet) and discrepancy resolution.",
       "item": [
         {
           "name": "Run Cross-Verification",
@@ -854,7 +1754,7 @@
                 "run"
               ]
             },
-            "description": "Executes PDF-to-PDF and PDF-to-Spreadsheet cross-verification across completed documents (or a subset via document_ids array)."
+            "description": "Executes scoped PDF-to-PDF and PDF-to-Spreadsheet cross-verification across completed documents (optional document_ids max 200 UUIDs). Requires reviewer+."
           },
           "response": []
         },
@@ -922,7 +1822,7 @@
                 }
               ]
             },
-            "description": "Lists persisted reconciliation records filtered by run_id, status, or review flag."
+            "description": "Lists scoped reconciliation results filtered by run_id, status, or review flag. Requires reviewer+."
           },
           "response": []
         },
@@ -965,7 +1865,7 @@
                 }
               ]
             },
-            "description": "Updates manual review status and resolution note on a reconciliation discrepancy."
+            "description": "Updates review state and bounded resolution_note (<= 2000 chars) on a scoped reconciliation record. Requires reviewer+."
           },
           "response": []
         },
@@ -1008,7 +1908,167 @@
                 }
               ]
             },
-            "description": "Alias endpoint for resolving a reconciliation discrepancy."
+            "description": "Alias endpoint for resolving a scoped reconciliation discrepancy. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "List Reconciliation Runs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    if (Array.isArray(body.items) && body.items.length > 0) {",
+                  "        pm.collectionVariables.set('run_id', body.items[0].run_id);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/runs?limit=20&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                "runs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "completed",
+                  "description": "Optional status filter: running, completed, partial, failed.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": false
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Lists persisted reconciliation runs (status, requested document_ids, matched/mismatch/review counts, timestamps) within caller scope. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Reconciliation Run Detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/runs/:run_id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                "runs",
+                ":run_id"
+              ],
+              "variable": [
+                {
+                  "key": "run_id",
+                  "value": "{{run_id}}",
+                  "description": "UUID of the reconciliation run."
+                }
+              ]
+            },
+            "description": "Fetches status, counts, and verification items for a specific reconciliation run within caller scope. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Reconciliation (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/export?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv",
+                  "disabled": false
+                },
+                {
+                  "key": "run_id",
+                  "value": "{{run_id}}",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "amount_mismatch",
+                  "disabled": true
+                },
+                {
+                  "key": "needs_manual_review",
+                  "value": "true",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Downloads formula-sanitized CSV export of scoped reconciliation results. Requires reviewer+."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Reconciliation (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/reconciliation/export?format=json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reconciliation",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "json",
+                  "disabled": false
+                },
+                {
+                  "key": "run_id",
+                  "value": "{{run_id}}",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Downloads structured JSON export of scoped reconciliation results. Requires reviewer+."
           },
           "response": []
         }
@@ -1016,7 +2076,7 @@
     },
     {
       "name": "Hybrid Search",
-      "description": "Keyword (PostgreSQL tsvector), semantic (pgvector cosine), and blended hybrid search with filters and Redis caching.",
+      "description": "Scoped keyword (tsvector), semantic (pgvector cosine), and blended hybrid search with strict YYYY-MM-DD date filters and Redis caching.",
       "item": [
         {
           "name": "Search Documents (POST JSON)",
@@ -1030,7 +2090,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"query\": \"Acme Cloud PostgreSQL\",\n  \"mode\": \"hybrid\",\n  \"supplier_name\": null,\n  \"status\": null,\n  \"needs_review\": null,\n  \"date_from\": null,\n  \"date_to\": null,\n  \"semantic_weight\": 0.5,\n  \"limit\": 20,\n  \"offset\": 0\n}",
+              "raw": "{\n  \"query\": \"Acme Cloud\",\n  \"mode\": \"hybrid\",\n  \"supplier_name\": null,\n  \"status\": null,\n  \"needs_review\": null,\n  \"date_from\": null,\n  \"date_to\": null,\n  \"semantic_weight\": 0.5,\n  \"limit\": 20,\n  \"offset\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1048,7 +2108,7 @@
                 "search"
               ]
             },
-            "description": "Executes keyword, semantic, or hybrid search with optional supplier, status, review, and date-range filters (Redis-cached)."
+            "description": "Executes scoped keyword, semantic, or hybrid search with optional supplier, status, review, and strict YYYY-MM-DD date range filters (Redis-cached). Requires viewer+."
           },
           "response": []
         },
@@ -1083,7 +2143,7 @@
                 {
                   "key": "supplier_name",
                   "value": "Acme",
-                  "description": "Optional case-insensitive supplier filter.",
+                  "description": "Optional escaped case-insensitive supplier filter.",
                   "disabled": true
                 },
                 {
@@ -1101,13 +2161,13 @@
                 {
                   "key": "date_from",
                   "value": "2026-11-01",
-                  "description": "Optional lower bound on invoice_date (YYYY-MM-DD).",
+                  "description": "Optional lower bound on invoice_date (strict YYYY-MM-DD).",
                   "disabled": true
                 },
                 {
                   "key": "date_to",
                   "value": "2026-11-30",
-                  "description": "Optional upper bound on invoice_date (YYYY-MM-DD).",
+                  "description": "Optional upper bound on invoice_date (strict YYYY-MM-DD, >= date_from).",
                   "disabled": true
                 },
                 {
@@ -1130,7 +2190,7 @@
                 }
               ]
             },
-            "description": "Executes hybrid keyword + semantic search using URL query parameters."
+            "description": "Executes scoped hybrid keyword + semantic search via query parameters with strict date validation (returns HTTP 422 on malformed dates). Requires viewer+."
           },
           "response": []
         }

@@ -1,1 +1,1 @@
-/** Live document processing status and queue table component. */
+export { ProcessingTable } from "@/features/documents/ProcessingTable";

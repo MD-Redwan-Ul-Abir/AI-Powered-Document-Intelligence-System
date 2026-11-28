@@ -7,7 +7,7 @@ from decimal import Decimal  # noqa: TC003
 from typing import Any, Generic, TypeVar
 from uuid import UUID  # noqa: TC003
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -181,10 +181,46 @@ class ReconciliationRunResponse(BaseModel):
     """Summary returned after executing a cross-verification run."""
 
     run_id: UUID
+    status: str = "completed"
     total_checked: int
     matched_count: int
     discrepancy_count: int
+    mismatch_count: int = 0
+    needs_review_count: int = 0
+    requested_document_ids: list[str] = Field(default_factory=list)
+    include_pdf_to_pdf: bool = True
+    include_pdf_to_spreadsheet: bool = True
+    error_summary: str | None = None
+    created_at: datetime | None = None
+    completed_at: datetime | None = None
     items: list[ReconciliationItemResponse]
+
+
+class ReconciliationRunSummaryResponse(BaseModel):
+    """Persisted batch reconciliation run metadata summary DTO."""
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    run_id: UUID = Field(validation_alias=AliasChoices("run_id", "id"))
+    status: str
+    triggered_by: str
+    requested_document_ids: list[str] = Field(default_factory=list)
+    include_pdf_to_pdf: bool
+    include_pdf_to_spreadsheet: bool
+    total_checked: int
+    matched_count: int
+    mismatch_count: int
+    needs_review_count: int
+    error_summary: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None = None
+
+
+class ReconciliationRunDetailResponse(ReconciliationRunSummaryResponse):
+    """Full reconciliation run summary paired with scoped verification items."""
+
+    items: list[ReconciliationItemResponse] = Field(default_factory=list)
 
 
 class SearchHitResponse(BaseModel):
@@ -251,13 +287,16 @@ class UserProfileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID | None = None
+    registration_id: str | None = None
     subject: str
     email: str | None = None
+    phone_number: str | None = None
     full_name: str | None = None
     role: str
     tenant_id: UUID | None = None
     manager_id: UUID | None = None
     is_active: bool = True
+    is_email_verified: bool = False
     auth_method: str | None = None
     last_login_at: datetime | None = None
 
@@ -278,3 +317,57 @@ class LogoutResponse(BaseModel):
 
     revoked: bool = True
     message: str = "Session revoked."
+
+
+class ForgotPasswordResponse(BaseModel):
+    """Safe non-enumerating response returned on forgot-password requests."""
+
+    accepted: bool = True
+    message: str
+    expires_in_minutes: int
+    debug_reset_token: str | None = None
+
+
+class ResetPasswordResponse(BaseModel):
+    """Confirmation returned after consuming a password reset token and revoking sessions."""
+
+    reset: bool = True
+    sessions_revoked: int = 0
+    message: str = "Password has been reset and existing sessions revoked."
+
+
+class AdminUserResponse(BaseModel):
+    """User record projection exposed exclusively to tenant/platform admins."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    registration_id: str | None = None
+    email: str
+    phone_number: str | None = None
+    full_name: str | None = None
+    role: str
+    tenant_id: UUID | None = None
+    manager_id: UUID | None = None
+    is_active: bool
+    is_email_verified: bool
+    last_login_at: datetime | None = None
+    deleted_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SecurityAuditLogResponse(BaseModel):
+    """Serialized immutable security/admin audit trail entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    target_user_id: UUID | None = None
+    actor_user_id: UUID | None = None
+    actor: str
+    tenant_id: UUID | None = None
+    action: str
+    details: dict[str, Any]
+    ip_address: str | None = None
+    created_at: datetime

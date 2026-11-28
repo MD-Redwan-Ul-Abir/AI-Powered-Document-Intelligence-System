@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import sqlalchemy as sa
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
@@ -454,6 +455,12 @@ def test_alembic_0004_upgrade_downgrade_and_pg_ddl(
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db_path}")
 
+    script_dir = ScriptDirectory.from_config(cfg)
+    for rev in script_dir.walk_revisions():
+        assert len(rev.revision) <= 32, (
+            f"Alembic revision '{rev.revision}' exceeds VARCHAR(32) PostgreSQL default."
+        )
+
     command.upgrade(cfg, "head")
     sync_engine = sa.create_engine(f"sqlite:///{db_path}")
     try:
@@ -470,7 +477,7 @@ def test_alembic_0004_upgrade_downgrade_and_pg_ddl(
     finally:
         sync_engine.dispose()
 
-    command.downgrade(cfg, "0003_tenant_isolation_and_soft_deletes")
+    command.downgrade(cfg, "0003_isolation_soft_deletes")
     command.upgrade(cfg, "head")
 
     pg_cfg = Config("alembic.ini")

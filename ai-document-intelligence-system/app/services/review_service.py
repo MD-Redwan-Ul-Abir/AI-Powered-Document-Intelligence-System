@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ai_engine.cross_verifier import (
@@ -14,6 +15,7 @@ from ai_engine.cross_verifier import (
 )
 from ai_engine.schemas import ExtractedInvoice, LineItem
 from ai_engine.validator import InvoiceValidator
+from app.core.logging import sanitize_error_message
 from app.core.redis import cache_delete_prefix
 from app.core.security import AccessScope, build_unrestricted_scope
 from app.db.models import (
@@ -22,6 +24,8 @@ from app.db.models import (
     ExtractionRecord,
     LineItemRecord,
     ReconciliationRecord,
+    ReconciliationRun,
+    ReconciliationRunStatus,
     ValidationIssueRecord,
     VerificationType,
 )
@@ -29,11 +33,17 @@ from app.repositories.audit_repo import AuditLogRepository
 from app.repositories.document_repo import DocumentRepository
 from app.repositories.exceptions import RecordNotFoundError
 from app.repositories.extraction_repo import ExtractionRepository
-from app.repositories.reconciliation_repo import ReconciliationRepository
+from app.repositories.reconciliation_repo import (
+    ReconciliationRepository,
+    ReconciliationRunRepository,
+)
 from app.schemas.api_responses import (
     ExtractionResponse,
+    PaginatedResponse,
     ReconciliationItemResponse,
+    ReconciliationRunDetailResponse,
     ReconciliationRunResponse,
+    ReconciliationRunSummaryResponse,
 )
 from document_pipeline.ingestion_guard import DocumentFormat
 
@@ -277,6 +287,7 @@ class ReconciliationService:
         self._redis = redis
         self._doc_repo = DocumentRepository(session)
         self._recon_repo = ReconciliationRepository(session)
+        self._run_repo = ReconciliationRunRepository(session)
         self._audit_repo = AuditLogRepository(session)
 
     async def run_from_request(
@@ -306,79 +317,121 @@ class ReconciliationService:
     ) -> ReconciliationRunResponse:
         """Reconcile stored documents strictly within caller/tenant boundaries."""
         eff_scope = scope or build_unrestricted_scope()
-        if document_ids:
-            await self._doc_repo.verify_ids_in_scope(document_ids, scope=eff_scope)
+        unique_requested = list(dict.fromkeys(document_ids)) if document_ids else []
+        if unique_requested:
+            await self._doc_repo.verify_ids_in_scope(unique_requested, scope=eff_scope)
 
-        docs = await self._doc_repo.list_all_completed(
-            document_ids=document_ids,
-            scope=eff_scope,
+        run_id = uuid.uuid4()
+        requested_strs = [str(doc_id) for doc_id in unique_requested]
+        run_row = await self._run_repo.create(
+            ReconciliationRun(
+                id=run_id,
+                owner_id=eff_scope.actor_user_id,
+                tenant_id=eff_scope.tenant_id,
+                triggered_by=actor,
+                status=ReconciliationRunStatus.RUNNING.value,
+                requested_document_ids=requested_strs,
+                include_pdf_to_pdf=include_pdf_to_pdf,
+                include_pdf_to_spreadsheet=include_pdf_to_spreadsheet,
+            )
         )
 
-        # Partition by tenant_id so cross-tenant comparisons never occur even in global admin runs
-        docs_by_tenant: dict[uuid.UUID | None, list[Document]] = defaultdict(list)
-        doc_by_id: dict[str, Document] = {}
-        for doc in docs:
-            docs_by_tenant[doc.tenant_id].append(doc)
-            doc_by_id[str(doc.id)] = doc
+        try:
+            docs = await self._doc_repo.list_all_completed(
+                document_ids=unique_requested or None,
+                scope=eff_scope,
+            )
+            found_ids = {doc.id for doc in docs}
+            skipped_ids = [str(doc_id) for doc_id in unique_requested if doc_id not in found_ids]
 
-        verifier = CrossVerifier()
-        run_id = uuid.uuid4()
-        orm_items: list[ReconciliationRecord] = []
+            # Partition by tenant_id so cross-tenant comparisons never occur even in global runs
+            docs_by_tenant: dict[uuid.UUID | None, list[Document]] = defaultdict(list)
+            doc_by_id: dict[str, Document] = {}
+            for doc in docs:
+                docs_by_tenant[doc.tenant_id].append(doc)
+                doc_by_id[str(doc.id)] = doc
 
-        for tenant_id, tenant_docs in docs_by_tenant.items():
-            pdf_records: list[DocumentInvoiceRecord] = []
-            sheet_records: list[SpreadsheetInvoiceRecord] = []
+            verifier = CrossVerifier()
+            orm_items: list[ReconciliationRecord] = []
 
-            for doc in tenant_docs:
-                is_sheet = doc.detected_format in _SPREADSHEET_FORMATS
-                for ext in doc.extractions:
-                    if ext.deleted_at is not None:
-                        continue
-                    if is_sheet:
-                        sheet_name, row_num = _parse_sheet_location(ext.source_location)
-                        sheet_records.append(
-                            SpreadsheetInvoiceRecord(
-                                document_id=str(doc.id),
-                                sheet_name=sheet_name,
-                                row_number=row_num,
-                                invoice_number=ext.invoice_number,
-                                invoice_date=ext.invoice_date,
-                                supplier_name=ext.supplier_name,
-                                tax=ext.tax,
-                                total=ext.total,
-                            )
-                        )
-                    else:
-                        pdf_records.append(
-                            DocumentInvoiceRecord(
-                                document_id=str(doc.id),
-                                source_name=(
-                                    f"{doc.filename}#{ext.source_location or ext.record_index}"
-                                ),
-                                invoice=ExtractedInvoice(
+            for tenant_id, tenant_docs in docs_by_tenant.items():
+                pdf_records: list[DocumentInvoiceRecord] = []
+                sheet_records: list[SpreadsheetInvoiceRecord] = []
+
+                for doc in tenant_docs:
+                    is_sheet = doc.detected_format in _SPREADSHEET_FORMATS
+                    for ext in doc.extractions:
+                        if ext.deleted_at is not None:
+                            continue
+                        if is_sheet:
+                            sheet_name, row_num = _parse_sheet_location(ext.source_location)
+                            sheet_records.append(
+                                SpreadsheetInvoiceRecord(
+                                    document_id=str(doc.id),
+                                    sheet_name=sheet_name,
+                                    row_number=row_num,
                                     invoice_number=ext.invoice_number,
                                     invoice_date=ext.invoice_date,
                                     supplier_name=ext.supplier_name,
-                                    customer_name=ext.customer_name,
-                                    currency=ext.currency,
-                                    subtotal=ext.subtotal,
                                     tax=ext.tax,
                                     total=ext.total,
-                                    uncertain_fields=list(ext.uncertain_fields),
-                                ),
+                                )
                             )
-                        )
+                        else:
+                            pdf_records.append(
+                                DocumentInvoiceRecord(
+                                    document_id=str(doc.id),
+                                    source_name=(
+                                        f"{doc.filename}#{ext.source_location or ext.record_index}"
+                                    ),
+                                    invoice=ExtractedInvoice(
+                                        invoice_number=ext.invoice_number,
+                                        invoice_date=ext.invoice_date,
+                                        supplier_name=ext.supplier_name,
+                                        customer_name=ext.customer_name,
+                                        currency=ext.currency,
+                                        subtotal=ext.subtotal,
+                                        tax=ext.tax,
+                                        total=ext.total,
+                                        uncertain_fields=list(ext.uncertain_fields),
+                                    ),
+                                )
+                            )
 
-            if include_pdf_to_pdf and len(pdf_records) >= 2:
-                seen_pairs: set[tuple[str, str]] = set()
-                for pdf_rec in pdf_records:
-                    for res in verifier.verify_pdf_to_pdf(pdf_rec, pdf_records):
-                        if res.target_document_id is None:
-                            continue
-                        pair = tuple(sorted((res.source_document_id, res.target_document_id)))
-                        if (pair[0], pair[1]) in seen_pairs:
-                            continue
-                        seen_pairs.add((pair[0], pair[1]))
+                if include_pdf_to_pdf and len(pdf_records) >= 2:
+                    seen_pairs: set[tuple[str, str]] = set()
+                    for pdf_rec in pdf_records:
+                        for res in verifier.verify_pdf_to_pdf(pdf_rec, pdf_records):
+                            if res.target_document_id is None:
+                                continue
+                            pair = tuple(
+                                sorted((res.source_document_id, res.target_document_id))
+                            )
+                            if (pair[0], pair[1]) in seen_pairs:
+                                continue
+                            seen_pairs.add((pair[0], pair[1]))
+                            source_doc = doc_by_id.get(res.source_document_id)
+                            orm_items.append(
+                                ReconciliationRecord(
+                                    run_id=run_id,
+                                    owner_id=(
+                                        source_doc.owner_id
+                                        if source_doc is not None
+                                        else eff_scope.actor_user_id
+                                    ),
+                                    tenant_id=tenant_id,
+                                    source_document_id=uuid.UUID(res.source_document_id),
+                                    target_document_id=uuid.UUID(res.target_document_id),
+                                    target_provenance=res.target_provenance,
+                                    verification_type=VerificationType.PDF_TO_PDF.value,
+                                    status=res.status.value,
+                                    needs_manual_review=res.needs_manual_review,
+                                    discrepancies=res.discrepancies,
+                                )
+                            )
+
+                if include_pdf_to_spreadsheet and (pdf_records or sheet_records):
+                    for res in verifier.verify_pdf_to_spreadsheets(pdf_records, sheet_records):
                         source_doc = doc_by_id.get(res.source_document_id)
                         orm_items.append(
                             ReconciliationRecord(
@@ -390,62 +443,139 @@ class ReconciliationService:
                                 ),
                                 tenant_id=tenant_id,
                                 source_document_id=uuid.UUID(res.source_document_id),
-                                target_document_id=uuid.UUID(res.target_document_id),
+                                target_document_id=(
+                                    uuid.UUID(res.target_document_id)
+                                    if res.target_document_id
+                                    else None
+                                ),
                                 target_provenance=res.target_provenance,
-                                verification_type=VerificationType.PDF_TO_PDF.value,
+                                verification_type=VerificationType.PDF_TO_SPREADSHEET.value,
                                 status=res.status.value,
                                 needs_manual_review=res.needs_manual_review,
                                 discrepancies=res.discrepancies,
                             )
                         )
 
-            if include_pdf_to_spreadsheet and (pdf_records or sheet_records):
-                for res in verifier.verify_pdf_to_spreadsheets(pdf_records, sheet_records):
-                    source_doc = doc_by_id.get(res.source_document_id)
-                    orm_items.append(
-                        ReconciliationRecord(
-                            run_id=run_id,
-                            owner_id=(
-                                source_doc.owner_id
-                                if source_doc is not None
-                                else eff_scope.actor_user_id
-                            ),
-                            tenant_id=tenant_id,
-                            source_document_id=uuid.UUID(res.source_document_id),
-                            target_document_id=(
-                                uuid.UUID(res.target_document_id)
-                                if res.target_document_id
-                                else None
-                            ),
-                            target_provenance=res.target_provenance,
-                            verification_type=VerificationType.PDF_TO_SPREADSHEET.value,
-                            status=res.status.value,
-                            needs_manual_review=res.needs_manual_review,
-                            discrepancies=res.discrepancies,
-                        )
-                    )
+            persisted = await self._recon_repo.create_many(orm_items)
+            for doc in docs:
+                await self._audit_repo.append(
+                    document_id=doc.id,
+                    owner_id=doc.owner_id,
+                    tenant_id=doc.tenant_id,
+                    stage="reconciliation",
+                    action="reconciliation_executed",
+                    actor=actor,
+                    details={"run_id": str(run_id)},
+                )
 
-        persisted = await self._recon_repo.create_many(orm_items)
-        for doc in docs:
-            await self._audit_repo.append(
-                document_id=doc.id,
-                owner_id=doc.owner_id,
-                tenant_id=doc.tenant_id,
-                stage="reconciliation",
-                action="reconciliation_executed",
-                actor=actor,
-                details={"run_id": str(run_id)},
+            serialized = [ReconciliationItemResponse.model_validate(item) for item in persisted]
+            matched = sum(1 for item in serialized if item.status == "matched")
+            mismatch = len(serialized) - matched
+            needs_review = sum(1 for item in serialized if item.needs_manual_review)
+            terminal_status = (
+                ReconciliationRunStatus.PARTIAL
+                if skipped_ids
+                else ReconciliationRunStatus.COMPLETED
             )
-        await self._session.commit()
+            error_summary = (
+                f"Skipped {len(skipped_ids)} non-completed document(s): "
+                f"{', '.join(skipped_ids[:10])}"
+                if skipped_ids
+                else None
+            )
+            completed_at = datetime.now(UTC)
+            finished_run = await self._run_repo.mark_finished(
+                run_id,
+                status=terminal_status,
+                total_checked=len(serialized),
+                matched_count=matched,
+                mismatch_count=mismatch,
+                needs_review_count=needs_review,
+                completed_at=completed_at,
+                error_summary=error_summary,
+            )
+            await self._session.commit()
 
-        serialized = [ReconciliationItemResponse.model_validate(item) for item in persisted]
-        matched = sum(1 for item in serialized if item.status == "matched")
-        return ReconciliationRunResponse(
-            run_id=run_id,
-            total_checked=len(serialized),
-            matched_count=matched,
-            discrepancy_count=len(serialized) - matched,
-            items=serialized,
+            return ReconciliationRunResponse(
+                run_id=run_id,
+                status=finished_run.status,
+                total_checked=len(serialized),
+                matched_count=matched,
+                discrepancy_count=mismatch,
+                mismatch_count=mismatch,
+                needs_review_count=needs_review,
+                requested_document_ids=requested_strs,
+                include_pdf_to_pdf=include_pdf_to_pdf,
+                include_pdf_to_spreadsheet=include_pdf_to_spreadsheet,
+                error_summary=error_summary,
+                created_at=finished_run.created_at,
+                completed_at=finished_run.completed_at,
+                items=serialized,
+            )
+        except Exception as exc:
+            await self._session.rollback()
+            now = datetime.now(UTC)
+            failed_summary = sanitize_error_message(exc, max_length=1000)
+            await self._run_repo.create(
+                ReconciliationRun(
+                    id=run_id,
+                    owner_id=run_row.owner_id,
+                    tenant_id=run_row.tenant_id,
+                    triggered_by=actor,
+                    status=ReconciliationRunStatus.FAILED.value,
+                    requested_document_ids=requested_strs,
+                    include_pdf_to_pdf=include_pdf_to_pdf,
+                    include_pdf_to_spreadsheet=include_pdf_to_spreadsheet,
+                    total_checked=0,
+                    matched_count=0,
+                    mismatch_count=0,
+                    needs_review_count=0,
+                    error_summary=failed_summary,
+                    completed_at=now,
+                )
+            )
+            await self._session.commit()
+            raise
+
+    async def list_runs(
+        self,
+        *,
+        status: ReconciliationRunStatus | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        scope: AccessScope | None = None,
+    ) -> PaginatedResponse[ReconciliationRunSummaryResponse]:
+        """List persisted reconciliation runs ordered newest-first within caller scope."""
+        eff_scope = scope or build_unrestricted_scope()
+        rows, total = await self._run_repo.list_paginated(
+            status=status,
+            limit=limit,
+            offset=offset,
+            scope=eff_scope,
+        )
+        return PaginatedResponse[ReconciliationRunSummaryResponse](
+            items=[ReconciliationRunSummaryResponse.model_validate(row) for row in rows],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def get_run_detail(
+        self,
+        *,
+        run_id: uuid.UUID,
+        scope: AccessScope | None = None,
+    ) -> ReconciliationRunDetailResponse:
+        """Fetch reconciliation run metadata and its scoped items for run_id."""
+        eff_scope = scope or build_unrestricted_scope()
+        run = await self._run_repo.get_by_id(run_id, scope=eff_scope)
+        items = await self._recon_repo.list_by_run(run_id, scope=eff_scope)
+        if run is None:
+            raise RecordNotFoundError(f"ReconciliationRun {run_id} not found.")
+        summary = ReconciliationRunSummaryResponse.model_validate(run)
+        return ReconciliationRunDetailResponse(
+            **summary.model_dump(),
+            items=[ReconciliationItemResponse.model_validate(item) for item in items],
         )
 
     async def review_discrepancy(
@@ -457,12 +587,21 @@ class ReconciliationService:
         scope: AccessScope | None = None,
     ) -> ReconciliationItemResponse:
         """Mark a scoped reconciliation record as reviewed or resolved."""
+        eff_scope = scope or build_unrestricted_scope()
         updated = await self._recon_repo.update_review(
             record_id,
             needs_manual_review=request.needs_manual_review,
             reviewed_by=actor,
             resolution_note=request.resolution_note,
-            scope=scope,
+            scope=eff_scope,
+        )
+        pending_count = await self._recon_repo.count_needs_review_for_run(
+            updated.run_id,
+            scope=eff_scope,
+        )
+        await self._run_repo.update_needs_review_count(
+            updated.run_id,
+            needs_review_count=pending_count,
         )
         await self._session.commit()
         return ReconciliationItemResponse.model_validate(updated)

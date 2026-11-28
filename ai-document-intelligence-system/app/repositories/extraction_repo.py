@@ -89,20 +89,21 @@ class ExtractionRepository:
         )
         return list((await self._session.execute(stmt)).scalars().all())
 
-    async def list_paginated(
-        self,
+    @staticmethod
+    def _build_filters(
         *,
         is_valid: bool | None = None,
         needs_manual_review: bool | None = None,
         supplier_name: str | None = None,
         invoice_number: str | None = None,
-        limit: int = 20,
-        offset: int = 0,
+        document_id: UUID | None = None,
         scope: AccessScope | None = None,
-    ) -> tuple[list[ExtractionRecord], int]:
-        """Return paginated active extractions scoped to caller access boundaries."""
+    ) -> list[Any]:
+        """Build scoped query predicates shared across listing and export endpoints."""
         eff = scope or build_unrestricted_scope()
         filters: list[Any] = eff.scope_filters(ExtractionRecord)
+        if document_id is not None:
+            filters.append(ExtractionRecord.document_id == document_id)
         if is_valid is not None:
             filters.append(ExtractionRecord.is_valid == is_valid)
         if needs_manual_review is not None:
@@ -121,6 +122,27 @@ class ExtractionRepository:
                     escape="\\",
                 )
             )
+        return filters
+
+    async def list_paginated(
+        self,
+        *,
+        is_valid: bool | None = None,
+        needs_manual_review: bool | None = None,
+        supplier_name: str | None = None,
+        invoice_number: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        scope: AccessScope | None = None,
+    ) -> tuple[list[ExtractionRecord], int]:
+        """Return paginated active extractions scoped to caller access boundaries."""
+        filters = self._build_filters(
+            is_valid=is_valid,
+            needs_manual_review=needs_manual_review,
+            supplier_name=supplier_name,
+            invoice_number=invoice_number,
+            scope=scope,
+        )
 
         count_stmt = select(func.count(ExtractionRecord.id)).where(*filters)
         total = int((await self._session.execute(count_stmt)).scalar_one())
@@ -138,6 +160,38 @@ class ExtractionRepository:
         )
         rows = list((await self._session.execute(stmt)).scalars().all())
         return rows, total
+
+    async def list_for_export(
+        self,
+        *,
+        is_valid: bool | None = None,
+        needs_manual_review: bool | None = None,
+        supplier_name: str | None = None,
+        invoice_number: str | None = None,
+        document_id: UUID | None = None,
+        limit: int = 10_000,
+        scope: AccessScope | None = None,
+    ) -> list[ExtractionRecord]:
+        """Return active scoped extraction records for CSV/JSON export."""
+        filters = self._build_filters(
+            is_valid=is_valid,
+            needs_manual_review=needs_manual_review,
+            supplier_name=supplier_name,
+            invoice_number=invoice_number,
+            document_id=document_id,
+            scope=scope,
+        )
+        stmt = (
+            select(ExtractionRecord)
+            .where(*filters)
+            .options(
+                selectinload(ExtractionRecord.line_items),
+                selectinload(ExtractionRecord.validation_issues),
+            )
+            .order_by(ExtractionRecord.created_at.desc(), ExtractionRecord.record_index.asc())
+            .limit(limit)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
 
     async def list_existing_invoice_refs(
         self,

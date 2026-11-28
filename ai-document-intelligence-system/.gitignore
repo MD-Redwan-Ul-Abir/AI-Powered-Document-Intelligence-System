@@ -11,7 +11,10 @@ __pycache__/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
 
 # Environment & local data
 .env
+frontend/.env*.local
 .DS_Store

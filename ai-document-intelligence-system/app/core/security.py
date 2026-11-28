@@ -123,12 +123,6 @@ class AccessScope(BaseModel):
         clauses: list[Any] = []
         if not include_deleted and hasattr(model, "deleted_at"):
             clauses.append(model.deleted_at.is_(None))
-        if self.allow_all:
-            if hasattr(model, "tenant_id"):
-                clauses.append(model.tenant_id.is_(None))
-            if hasattr(model, "owner_id"):
-                clauses.append(model.owner_id.is_(None))
-            return clauses
         if hasattr(model, "tenant_id"):
             clauses.append(
                 model.tenant_id.is_(None)
@@ -154,6 +148,22 @@ class AccessScope(BaseModel):
 def build_unrestricted_scope() -> AccessScope:
     """Return global non-deleted AccessScope for internal workers or disabled auth."""
     return AccessScope(allow_all=True, cache_namespace="global")
+
+
+class CodedHTTPException(HTTPException):
+    """HTTPException carrying a stable machine-readable error_code."""
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        detail: str,
+        error_code: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        """Initialize coded HTTP exception preserving standard HTTPException semantics."""
+        super().__init__(status_code=status_code, detail=detail, headers=headers)
+        self.error_code = error_code
 
 
 class RateLimitExceededError(Exception):
@@ -277,9 +287,11 @@ def create_refresh_token(
 def decode_refresh_token(*, settings: Settings, token: str) -> dict[str, Any]:
     """Decode and validate a signed refresh JWT requiring type='refresh'."""
     if not token or not settings.jwt_secret_key:
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token.",
+            detail="Invalid refresh token.",
+            error_code="TOKEN_INVALID",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     try:
         payload: dict[str, Any] = jwt.decode(
@@ -288,16 +300,27 @@ def decode_refresh_token(*, settings: Settings, token: str) -> dict[str, Any]:
             algorithms=[settings.jwt_algorithm],
             options={"require": ["exp", "sub", "jti", "sid"]},
         )
-    except jwt.PyJWTError as exc:
-        raise HTTPException(
+    except jwt.ExpiredSignatureError as exc:
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token.",
+            detail="Refresh token has expired.",
+            error_code="TOKEN_EXPIRED",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    except jwt.PyJWTError as exc:
+        raise CodedHTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token.",
+            error_code="TOKEN_INVALID",
+            headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
     if payload.get("type") != "refresh":
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type for refresh.",
+            error_code="TOKEN_INVALID",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     return payload
 
@@ -309,9 +332,10 @@ def _parse_optional_uuid(raw_value: Any, *, field_name: str) -> UUID | None:
     try:
         return UUID(str(raw_value))
     except ValueError as exc:
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Bearer token contains invalid '{field_name}' claim.",
+            error_code="TOKEN_INVALID",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
@@ -322,26 +346,38 @@ def verify_auth_header(
     x_api_key: str | None,
     authorization: str | None,
 ) -> AuthPrincipal:
-    """Validate API key or JWT Bearer access token according to auth_enabled setting."""
-    if not settings.auth_enabled:
+    """Validate API key or JWT Bearer token when supplied, or allow anonymous when auth is off."""
+    has_api_key = bool(x_api_key and x_api_key.strip())
+    has_bearer_token = bool(
+        authorization
+        and authorization.lower().startswith("bearer ")
+        and authorization[7:].strip()
+    )
+
+    if not settings.auth_enabled and not has_api_key and not has_bearer_token:
         return AuthPrincipal(subject="anonymous", method="disabled", role=UserRole.ADMIN)
 
-    if (
-        x_api_key
-        and settings.api_key
-        and hmac.compare_digest(
+    if x_api_key is not None:
+        if settings.api_key and hmac.compare_digest(
             x_api_key.encode("utf-8"),
             settings.api_key.encode("utf-8"),
-        )
-    ):
-        return AuthPrincipal(subject="api_key_user", method="api_key", role=UserRole.ADMIN)
+        ):
+            return AuthPrincipal(subject="api_key_user", method="api_key", role=UserRole.ADMIN)
+        if not has_bearer_token:
+            raise CodedHTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key.",
+                error_code="TOKEN_INVALID",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
         if not token or not settings.jwt_secret_key:
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired bearer token.",
+                detail="Invalid bearer token.",
+                error_code="TOKEN_INVALID",
                 headers={"WWW-Authenticate": "Bearer"},
             )
         try:
@@ -351,18 +387,31 @@ def verify_auth_header(
                 algorithms=[settings.jwt_algorithm],
                 options={"require": ["exp", "sub", "jti"]},
             )
-        except jwt.PyJWTError as exc:
-            raise HTTPException(
+        except jwt.ExpiredSignatureError as exc:
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired bearer token.",
+                detail="Access token has expired.",
+                error_code="TOKEN_EXPIRED",
+                headers={
+                    "WWW-Authenticate": (
+                        'Bearer error="invalid_token", error_description="token_expired"'
+                    )
+                },
+            ) from exc
+        except jwt.PyJWTError as exc:
+            raise CodedHTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid bearer token.",
+                error_code="TOKEN_INVALID",
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
 
         token_type = payload.get("type", "access")
         if token_type != "access":
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Refresh tokens cannot be used as access credentials.",
+                error_code="TOKEN_INVALID",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
@@ -374,9 +423,10 @@ def verify_auth_header(
             or not isinstance(raw_jti, str)
             or not raw_jti.strip()
         ):
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Bearer token missing valid subject or jti claim.",
+                error_code="TOKEN_INVALID",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
@@ -384,9 +434,10 @@ def verify_auth_header(
         try:
             parsed_role = UserRole(role_val)
         except ValueError as exc:
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Bearer token contains invalid role claim.",
+                error_code="TOKEN_INVALID",
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
 
@@ -407,9 +458,10 @@ def verify_auth_header(
             expires_at=expires_at,
         )
 
-    raise HTTPException(
+    raise CodedHTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Missing or invalid authentication credentials.",
+        error_code="AUTHENTICATION_REQUIRED",
         headers={"WWW-Authenticate": "Bearer"},
     )
 

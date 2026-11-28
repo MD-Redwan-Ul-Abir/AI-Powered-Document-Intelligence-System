@@ -1,1 +1,1 @@
-/** Multi-file drag-and-drop uploader component. */
+export { FileUploader } from "@/features/upload/FileUploader";

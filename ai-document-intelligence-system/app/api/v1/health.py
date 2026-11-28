@@ -177,7 +177,7 @@ async def get_metrics_summary(
             .group_by(Document.status)
         )
     ).all()
-    docs_by_status = {str(status_val): int(cnt) for status_val, cnt in doc_rows}
+    docs_by_status = dict(doc_rows)
 
     job_rows = (
         await session.execute(
@@ -186,37 +186,31 @@ async def get_metrics_summary(
             .group_by(ProcessingJob.status)
         )
     ).all()
-    jobs_by_status = {str(status_val): int(cnt) for status_val, cnt in job_rows}
+    jobs_by_status = dict(job_rows)
 
-    total_extractions = int(
-        (
-            await session.execute(
-                select(func.count(ExtractionRecord.id)).where(
-                    *scope.scope_filters(ExtractionRecord)
-                )
+    total_extractions = (
+        await session.execute(
+            select(func.count(ExtractionRecord.id)).where(
+                *scope.scope_filters(ExtractionRecord)
             )
-        ).scalar_one()
-    )
-    pending_reviews = int(
-        (
-            await session.execute(
-                select(func.count(ExtractionRecord.id)).where(
-                    ExtractionRecord.needs_manual_review.is_(True),
-                    *scope.scope_filters(ExtractionRecord),
-                )
+        )
+    ).scalar_one()
+    pending_reviews = (
+        await session.execute(
+            select(func.count(ExtractionRecord.id)).where(
+                ExtractionRecord.needs_manual_review.is_(True),
+                *scope.scope_filters(ExtractionRecord),
             )
-        ).scalar_one()
-    )
-    unresolved_recon = int(
-        (
-            await session.execute(
-                select(func.count(ReconciliationRecord.id)).where(
-                    ReconciliationRecord.needs_manual_review.is_(True),
-                    *scope.scope_filters(ReconciliationRecord),
-                )
+        )
+    ).scalar_one()
+    unresolved_recon = (
+        await session.execute(
+            select(func.count(ReconciliationRecord.id)).where(
+                ReconciliationRecord.needs_manual_review.is_(True),
+                *scope.scope_filters(ReconciliationRecord),
             )
-        ).scalar_one()
-    )
+        )
+    ).scalar_one()
 
     return SystemMetricsSummaryResponse(
         total_documents=sum(docs_by_status.values()),

@@ -9,13 +9,14 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
+from app.api.v1.auth import load_register_page_html
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, correlation_id_var, sanitize_error_message
 from app.core.redis import RedisClient, close_redis_client, create_redis_client
-from app.core.security import RateLimitExceededError
+from app.core.security import CodedHTTPException, RateLimitExceededError
 from app.db.session import create_async_engine_from_settings, create_session_factory
 from app.repositories.exceptions import (
     DuplicateRecordError,
@@ -101,6 +102,17 @@ def _register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"detail": str(exc), "error_code": "DUPLICATE_RECORD"},
+        )
+
+    @app.exception_handler(CodedHTTPException)
+    async def handle_coded_http(
+        _request: Request,
+        exc: CodedHTTPException,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "error_code": exc.error_code},
+            headers=exc.headers,
         )
 
     @app.exception_handler(RateLimitExceededError)
@@ -189,7 +201,7 @@ def create_app(
             "Idempotency-Key",
             "X-Correlation-ID",
         ],
-        expose_headers=["X-Correlation-ID", "Retry-After"],
+        expose_headers=["X-Correlation-ID", "Retry-After", "Content-Disposition"],
     )
 
     @application.middleware("http")
@@ -211,6 +223,15 @@ def create_app(
 
     _register_exception_handlers(application)
     application.include_router(api_v1_router, prefix=cfg.api_v1_prefix)
+
+    @application.get("/register", response_class=HTMLResponse, include_in_schema=False)
+    async def root_registration_page() -> HTMLResponse:
+        """Serve the self-service registration page at /register."""
+        return HTMLResponse(
+            content=load_register_page_html(),
+            headers={"Cache-Control": "no-store"},
+        )
+
     return application
 
 

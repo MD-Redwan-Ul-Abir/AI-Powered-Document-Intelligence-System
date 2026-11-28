@@ -11,7 +11,7 @@ from alembic import op
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-revision: str = "0003_tenant_isolation_and_soft_deletes"
+revision: str = "0003_isolation_soft_deletes"
 down_revision: str | None = "0002_user_sessions_and_rbac"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

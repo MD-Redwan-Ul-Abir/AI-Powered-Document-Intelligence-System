@@ -491,7 +491,15 @@ class IngestionService:
         await self._job_repo.set_celery_task_id(new_job.id, task_id)
         await self._session.commit()
         await self._session.refresh(new_job)
+        await self._invalidate_document_caches(doc.id)
         return JobStatusResponse.model_validate(new_job)
+
+    async def _invalidate_document_caches(self, document_id: uuid.UUID) -> None:
+        """Clear list, detail, and search Redis caches when a document changes state."""
+        if self._redis is not None:
+            await cache_delete_prefix(self._redis, f"doc:detail:{document_id}:")
+            await cache_delete_prefix(self._redis, "docs:list:")
+            await cache_delete_prefix(self._redis, "search:")
 
     async def reprocess_document(
         self,
@@ -540,4 +548,5 @@ class IngestionService:
         await self._job_repo.set_celery_task_id(new_job.id, task_id)
         await self._session.commit()
         await self._session.refresh(new_job)
+        await self._invalidate_document_caches(doc.id)
         return JobStatusResponse.model_validate(new_job)

@@ -502,3 +502,61 @@ async def test_soft_delete_preserves_audit_logs_and_allows_reupload(
             assert reupload["document_id"] != str(doc_id)
     finally:
         await close_redis_client(redis_client)
+
+
+async def test_platform_admin_reupload_deduplicates_instead_of_conflict(
+    session_factory: async_sessionmaker[AsyncSession],
+    test_settings: Settings,
+) -> None:
+    """Platform admin (tenant_id=None, allow_all=True) re-uploading deduplicates cleanly."""
+    cfg = _make_secured_settings(test_settings)
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    app = create_app(
+        settings=cfg,
+        session_factory_override=session_factory,
+        redis_override=redis_client,
+    )
+    app.dependency_overrides[get_settings] = lambda: cfg
+    app.dependency_overrides[get_dispatcher] = lambda: FakeJobDispatcher()
+    app.dependency_overrides[get_embedding_provider] = lambda: DeterministicHashEmbeddingClient(768)
+
+    async with session_factory() as session:
+        auth = AuthService(session=session, settings=cfg, redis=redis_client)
+        await auth.create_user(
+            email="platform_admin@example.com",
+            password="Password!123",
+            role=UserRole.ADMIN,
+            tenant_id=None,
+        )
+
+    pdf_bytes = make_digital_pdf_bytes(
+        "INVOICE\nInvoice Number: INV-PLAT-1\nDate: 2026-11-28\n"
+        "Supplier: Acme Corp\nSubtotal: 50.00\nTax: 5.00\nTotal: 55.00"
+    )
+
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client,
+        ):
+            hdr = await _login(client, "platform_admin@example.com", "Password!123")
+            first_resp = await client.post(
+                "/api/v1/documents/upload",
+                headers=hdr,
+                files={"files": ("sample.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert first_resp.status_code == 202
+            first_item = first_resp.json()[0]
+            assert first_item["deduplicated"] is False
+
+            second_resp = await client.post(
+                "/api/v1/documents/upload",
+                headers=hdr,
+                files={"files": ("sample.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert second_resp.status_code == 202
+            second_item = second_resp.json()[0]
+            assert second_item["deduplicated"] is True
+            assert second_item["document_id"] == first_item["document_id"]
+    finally:
+        await close_redis_client(redis_client)

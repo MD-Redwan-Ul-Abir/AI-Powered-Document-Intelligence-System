@@ -91,6 +91,42 @@ def test_negative_amounts_and_future_date_flagged() -> None:
     assert credit_report.is_valid is True
 
 
+def test_trade_discount_line_item_allowed_for_valid_invoice() -> None:
+    """Discount line items with negative amount validate cleanly against subtotal."""
+    invoice = ExtractedInvoice(
+        invoice_number="INV-2026-0842",
+        invoice_date="2026-11-28",
+        supplier_name="Meghna Enterprise & Supply Ltd.",
+        subtotal=Decimal("126500.00"),
+        tax=Decimal("12650.00"),
+        total=Decimal("139150.00"),
+        line_items=[
+            LineItem(
+                description="Hardware Items",
+                quantity=Decimal("1"),
+                unit_price=Decimal("128500.00"),
+                amount=Decimal("128500.00"),
+            ),
+            LineItem(
+                description="Trade Discount (Bulk / Bundle Discount)",
+                quantity=Decimal("1"),
+                unit_price=Decimal("-3500.00"),
+                amount=Decimal("-3500.00"),
+            ),
+            LineItem(
+                description="Delivery & Handling Charges",
+                quantity=Decimal("1"),
+                unit_price=Decimal("1500.00"),
+                amount=Decimal("1500.00"),
+            ),
+        ],
+    )
+    report = InvoiceValidator().validate(invoice)
+    assert report.is_valid is True
+    assert report.needs_manual_review is False
+    assert report.issues == []
+
+
 def test_line_item_and_total_rounding_tolerance() -> None:
     within_tol = ExtractedInvoice(
         invoice_number="INV-TOL-OK",

@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     get_db_session,
+    get_export_service,
     get_review_service,
     require_min_role,
     resolve_access_scope,
@@ -26,9 +27,48 @@ from app.schemas.api_responses import (
     ExtractionResponse,
     PaginatedResponse,
 )
+from app.services.export_service import (
+    AuditExportFormat,
+    DataExportFormat,
+    ExportService,
+)
 from app.services.review_service import ReviewService
 
 router = APIRouter()
+
+
+@router.get("/extractions/export")
+async def export_extractions(
+    export_format: Annotated[DataExportFormat, Query(alias="format")] = DataExportFormat.CSV,
+    is_valid: Annotated[bool | None, Query()] = None,
+    needs_manual_review: Annotated[bool | None, Query()] = None,
+    supplier_name: Annotated[str | None, Query()] = None,
+    invoice_number: Annotated[str | None, Query()] = None,
+    document_id: Annotated[UUID | None, Query()] = None,
+    principal: AuthPrincipal = Depends(require_min_role(UserRole.REVIEWER)),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+    export_service: ExportService = Depends(get_export_service),  # noqa: B008
+) -> Response:
+    """Download scoped extracted financial invoice records as CSV or JSON."""
+    scope = await resolve_access_scope(principal, session)
+    artifact = await export_service.export_extractions(
+        export_format=export_format,
+        is_valid=is_valid,
+        needs_manual_review=needs_manual_review,
+        supplier_name=supplier_name,
+        invoice_number=invoice_number,
+        document_id=document_id,
+        scope=scope,
+    )
+    return Response(
+        content=artifact.content,
+        media_type=artifact.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{artifact.filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get(
@@ -141,3 +181,31 @@ async def list_document_audit_logs(
         raise RecordNotFoundError(f"Document {document_id} not found.")
     logs = await AuditLogRepository(session).list_by_document(document_id, scope=scope)
     return [AuditLogResponse.model_validate(entry) for entry in logs]
+
+
+@router.get("/documents/{document_id}/audit-logs/export")
+async def export_document_audit_logs(
+    document_id: UUID,
+    export_format: Annotated[
+        AuditExportFormat, Query(alias="format")
+    ] = AuditExportFormat.JSON,
+    principal: AuthPrincipal = Depends(require_min_role(UserRole.REVIEWER)),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+    export_service: ExportService = Depends(get_export_service),  # noqa: B008
+) -> Response:
+    """Download a scoped document audit report in JSON, CSV, or Markdown format."""
+    scope = await resolve_access_scope(principal, session)
+    artifact = await export_service.export_document_audit_report(
+        document_id=document_id,
+        export_format=export_format,
+        scope=scope,
+    )
+    return Response(
+        content=artifact.content,
+        media_type=artifact.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{artifact.filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

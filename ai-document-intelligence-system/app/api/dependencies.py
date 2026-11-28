@@ -15,6 +15,7 @@ from app.core.redis import RedisClient
 from app.core.security import (
     AccessScope,
     AuthPrincipal,
+    CodedHTTPException,
     RedisRateLimiter,
     extract_client_identifier,
     is_revoked_in_redis,
@@ -22,7 +23,13 @@ from app.core.security import (
 )
 from app.db.models import UserRole
 from app.repositories.user_repo import UserRepository, UserSessionRepository
-from app.services.auth_service import AuthService
+from app.services.admin_service import AdminService
+from app.services.auth_service import (
+    AuthService,
+    NoopPasswordResetNotifier,
+    PasswordResetNotifier,
+)
+from app.services.export_service import ExportService
 from app.services.ingestion_service import IngestionService, JobDispatcher
 from app.services.llm_clients import EmbeddingProvider, build_embedding_provider
 from app.services.review_service import ReconciliationService, ReviewService
@@ -86,44 +93,56 @@ async def get_current_principal(
         return principal
 
     if await is_revoked_in_redis(redis, jti=principal.jti, session_id=principal.session_id):
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token or session has been revoked.",
+            error_code="TOKEN_REVOKED",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     if principal.user_id is None:
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid bearer token subject.",
+            error_code="TOKEN_INVALID",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     user = await UserRepository(session).get_by_id(principal.user_id)
     if user is None or not user.is_active or user.deleted_at is not None:
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is inactive or no longer exists.",
+            error_code="TOKEN_REVOKED",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     session_repo = UserSessionRepository(session)
     if principal.session_id is not None:
-        has_active = await session_repo.has_active_session_for_family(
+        family_status = await session_repo.get_family_status(
             principal.session_id,
             now=datetime.now(UTC),
         )
-        if not has_active:
-            raise HTTPException(
+        if family_status == "expired":
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session has expired or been revoked.",
+                detail="Session has expired.",
+                error_code="TOKEN_EXPIRED",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if family_status != "active":
+            raise CodedHTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked.",
+                error_code="TOKEN_REVOKED",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
     if principal.jti and await session_repo.is_access_jti_revoked(principal.jti):
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token has been revoked.",
+            error_code="TOKEN_REVOKED",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -291,13 +310,33 @@ async def resolve_access_scope(
     )
 
 
+def get_password_reset_notifier() -> PasswordResetNotifier:
+    """Return configured PasswordResetNotifier dependency."""
+    return NoopPasswordResetNotifier()
+
+
 def get_auth_service(
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
     redis: RedisClient = Depends(get_redis),  # noqa: B008
+    reset_notifier: PasswordResetNotifier = Depends(get_password_reset_notifier),  # noqa: B008
 ) -> AuthService:
     """Provide request-scoped AuthService."""
-    return AuthService(session=session, settings=settings, redis=redis)
+    return AuthService(
+        session=session,
+        settings=settings,
+        redis=redis,
+        reset_notifier=reset_notifier,
+    )
+
+
+def get_admin_service(
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+    settings: Settings = Depends(get_settings),  # noqa: B008
+    redis: RedisClient = Depends(get_redis),  # noqa: B008
+) -> AdminService:
+    """Provide request-scoped AdminService."""
+    return AdminService(session=session, settings=settings, redis=redis)
 
 
 def get_ingestion_service(
@@ -347,3 +386,10 @@ def get_reconciliation_service(
 ) -> ReconciliationService:
     """Provide request-scoped ReconciliationService."""
     return ReconciliationService(session=session, redis=redis)
+
+
+def get_export_service(
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> ExportService:
+    """Provide request-scoped ExportService."""
+    return ExportService(session=session)

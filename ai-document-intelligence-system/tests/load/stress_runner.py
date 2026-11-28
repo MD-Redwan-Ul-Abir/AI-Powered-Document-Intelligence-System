@@ -321,6 +321,7 @@ async def _measure_rate_limit_burst(
         log_level="WARNING",
         database_url_override=f"sqlite+aiosqlite:///{tmp_path / 'load.db'}",
         storage_local_path=tmp_path / "uploads",
+        auth_enabled=False,
         rate_limit_enabled=True,
         rate_limit_requests_per_minute=limit_per_minute,
     )

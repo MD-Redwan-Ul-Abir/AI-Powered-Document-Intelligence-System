@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
     jwt_refresh_token_expire_days: int = 7
+    password_reset_expire_minutes: int = Field(default=15, ge=5, le=1440)
+    password_reset_expose_dev_token: bool = False
     rate_limit_enabled: bool = True
     rate_limit_requests_per_minute: int = 120
     trusted_proxy_ips: str = ""
@@ -208,6 +210,11 @@ class Settings(BaseSettings):
             violations.append(
                 "CORS_ALLOWED_ORIGINS cannot include wildcard '*' when credentials are "
                 "enabled in production."
+            )
+
+        if self.password_reset_expose_dev_token:
+            violations.append(
+                "PASSWORD_RESET_EXPOSE_DEV_TOKEN must be false in production."
             )
 
         redis_password = urlsplit(self.redis_url).password

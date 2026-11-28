@@ -131,6 +131,9 @@ def configure_logging(level: str = "INFO") -> None:
     handler.setFormatter(StructuredJSONFormatter())
 
     root_logger = logging.getLogger()
+    preserved = [h for h in root_logger.handlers if type(h).__module__.startswith("_pytest")]
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
+    for existing_handler in preserved:
+        root_logger.addHandler(existing_handler)
     root_logger.setLevel(level.upper())
