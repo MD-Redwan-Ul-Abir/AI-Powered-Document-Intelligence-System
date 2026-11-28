@@ -13,10 +13,13 @@ export const metadata: Metadata = {
     "Trust-centered financial document ingestion, invoice extraction validation, audit logging, and reconciliation console.",
   icons: {
     icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/logo.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico?v=2", sizes: "any" },
+      { url: "/icon-32x32.png?v=2", sizes: "32x32", type: "image/png" },
+      { url: "/icon-16x16.png?v=2", sizes: "16x16", type: "image/png" },
+      { url: "/icon.svg?v=2", type: "image/svg+xml" },
     ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    shortcut: [{ url: "/favicon.ico?v=2" }],
+    apple: [{ url: "/apple-touch-icon.png?v=2", sizes: "180x180", type: "image/png" }],
   },
 };
 

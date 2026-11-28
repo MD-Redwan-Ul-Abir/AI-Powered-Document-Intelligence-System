@@ -83,9 +83,9 @@ export function DashboardOverview() {
   });
 
   const readinessQuery = useQuery({
-    queryKey: ["health", "ready", isReviewer],
-    queryFn: () => healthApi.ready(isReviewer),
-    enabled: isAuthenticated,
+    queryKey: ["health", "ready"],
+    queryFn: () => healthApi.ready(false),
+    enabled: isAuthenticated && !isReviewer,
   });
 
   const recentDocsQuery = useQuery({
@@ -151,8 +151,6 @@ export function DashboardOverview() {
       ),
     },
   ];
-
-  const checksEntries = Object.entries(readinessQuery.data?.checks ?? {});
 
   return (
     <AppShell
@@ -268,54 +266,6 @@ export function DashboardOverview() {
           </Card>
 
           <div className="space-y-6">
-            <Card>
-              <CardHeader
-                title="Infrastructure Readiness"
-                description={
-                  isReviewer
-                    ? "Database, broker, and worker telemetry"
-                    : "Core database & Redis status"
-                }
-                actions={
-                  readinessQuery.data?.status ? (
-                    <StatusBadge status={readinessQuery.data.status} />
-                  ) : null
-                }
-              />
-              <CardBody className="space-y-3">
-                {readinessQuery.isLoading ? (
-                  <div className="space-y-2.5">
-                    <Skeleton className="h-10 w-full" />
-                    <Skeleton className="h-10 w-full" />
-                    <Skeleton className="h-10 w-full" />
-                  </div>
-                ) : checksEntries.length === 0 ? (
-                  <p className="text-sm text-[#475569]">
-                    Readiness probe unavailable. Verify backend connectivity.
-                  </p>
-                ) : (
-                  <ul className="space-y-2.5">
-                    {checksEntries.map(([name, check]) => (
-                      <li
-                        key={name}
-                        className="flex items-center justify-between gap-3 rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#0F172A] capitalize">
-                            {name.replace(/_/g, " ")}
-                          </p>
-                          {check.detail ? (
-                            <p className="text-xs text-[#64748B] truncate">{check.detail}</p>
-                          ) : null}
-                        </div>
-                        <StatusBadge status={check.status} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </CardBody>
-            </Card>
-
             <Card>
               <CardHeader title="Quick Workflows" />
               <CardBody className="space-y-2.5">
